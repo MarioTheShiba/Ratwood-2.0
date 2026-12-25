@@ -1,7 +1,7 @@
 // Public machine. It has no balance of its own; rent is credited directly to the registry Jawbank.
 /obj/structure/roguemachine/experimental_housing_counter
 	name = "RENTCLERK"
-	desc = "A clerk of brass and parchment. Insert mammons to pay rent, or touch its face to enquire at the Land Registry."
+	desc = "A clerk of brass and parchment. Insert mammons to pay rent or mortgages, or touch its face to enquire at the Land Registry."
 	icon = 'icons/roguetown/misc/machines.dmi'
 	icon_state = "copperface"
 	density = TRUE
@@ -10,7 +10,7 @@
 
 /obj/structure/roguemachine/experimental_housing_counter/get_mechanics_examine(mob/user)
 	. = ..()
-	. += span_info("Use mammons on the Rentclerk to pay rent. Touch it to inspect your tenancy, request a key or print a form. Submit signed applications and leave requests by using the form on it.")
+	. += span_info("Use mammons on the Rentclerk to pay rent or mortgage installments. Touch it to inspect your tenancy, request a key or print a form. Submit signed applications and leave requests by using the form on it.")
 
 /obj/structure/roguemachine/experimental_housing_counter/proc/can_use_counter(mob/living/user)
 	return !QDELETED(src) && ishuman(user) && user.client && user.canUseTopic(src, BE_CLOSE) && SSticker.current_state == GAME_STATE_PLAYING
@@ -20,7 +20,7 @@
 	if(. || !can_use_counter(user))
 		return
 	user.changeNext_move(CLICK_CD_INTENTCAP)
-	var/choice = input(user, "LAND REGISTRY\nInsert mammons directly to pay rent.", name) as null|anything in list("My properties", "Vacant properties", "Replacement key", "Print housing application", "Print leave request")
+	var/choice = input(user, "LAND REGISTRY\nInsert mammons directly to pay housing dues.", name) as null|anything in list("My properties", "Vacant properties", "Replacement key", "Print housing application", "Print leave request")
 	if(!choice || !can_use_counter(user))
 		return
 	switch(choice)
@@ -103,6 +103,16 @@
 		var/list/rent = SShousing.get_property_rent_status(property)
 		if(rent)
 			to_chat(user, span_notice("Rent: [property.rent_amount]m per [property.rent_interval_rounds] rounds. Arrears: [rent["due"]]m. Prepaid: [rent["credit"]]m. Next rent in [rent["next_in"]] rounds. May pay: [rent["payable"]]m."))
+		var/list/mortgage = SShousing.get_property_mortgage_status(property)
+		if(mortgage)
+			to_chat(user, span_notice("Mortgage: [mortgage["paid"]]m paid of [mortgage["total"]]m. Deposit outstanding: [mortgage["deposit_due"]]m. Due now: [mortgage["due"]]m. Remaining: [mortgage["remaining"]]m. Installment: [property.mortgage_installment]m every three rounds."))
+			if(mortgage["deposit_due"] > 0)
+				to_chat(user, span_notice("Keys may be requested after the full deposit is paid."))
+			if(!mortgage["remaining"])
+				SShousing.complete_property_mortgage(property)
+		var/notice = SShousing.get_eviction_notice_text(property)
+		if(notice)
+			to_chat(user, span_warning(notice))
 		var/list/leave = SShousing.get_active_property_leave(property_id)
 		if(leave)
 			to_chat(user, span_notice("Leave approved until [time2text(leave["expires_at"], "YYYY-MM-DD hh:mm")] (real date)."))
@@ -136,7 +146,7 @@
 				to_chat(user, span_warning("An application for this property has already been submitted today."))
 				return FALSE
 		return TRUE
-	if(document.form_id != "leave_request" || !property.has_rent_account() || property.holder_id != signer["ckey"] || property.active_lease_id != values["reference"] || is_property_on_leave(property.property_id))
+	if(document.form_id != "leave_request" || !property.get_payment_account_id() || property.holder_id != signer["ckey"] || property.get_payment_account_id() != values["reference"] || !property_entry_paid(property) || is_property_on_leave(property.property_id))
 		to_chat(user, span_warning("Only the current tenant may request leave under their active lease."))
 		return FALSE
 	var/list/latest = get_latest_leave_request(property)
@@ -146,7 +156,7 @@
 	return TRUE
 
 /datum/controller/subsystem/housing/proc/get_latest_leave_request(datum/experimental_property_record/property)
-	if(!property?.has_rent_account())
+	if(!property?.get_payment_account_id())
 		return null
 	var/list/latest
 	for(var/document_id in housing_documents)
@@ -156,7 +166,7 @@
 		var/list/values = record["fields"]
 		var/list/signatures = record["signatures"]
 		var/list/tenant = signatures["tenant"]
-		if(values["property_id"] != property.property_id || values["reference"] != property.active_lease_id || tenant["ckey"] != property.holder_id)
+		if(values["property_id"] != property.property_id || values["reference"] != property.get_payment_account_id() || tenant["ckey"] != property.holder_id)
 			continue
 		if(!latest || record["filed_at"] >= latest["filed_at"])
 			latest = record
@@ -167,7 +177,7 @@
 		return FALSE
 	var/list/values = request["fields"]
 	var/datum/experimental_property_record/property = get_property_record(values["property_id"])
-	if(!property?.has_rent_account() || get_latest_leave_request(property) != request || is_property_on_leave(property.property_id))
+	if(!property?.get_payment_account_id() || get_latest_leave_request(property) != request || is_property_on_leave(property.property_id))
 		return FALSE
 	for(var/document_id in housing_documents)
 		var/list/record = housing_documents[document_id]
@@ -176,7 +186,7 @@
 		if(record["request_id"] == request["id"])
 			return FALSE
 		var/list/leave_values = record["fields"]
-		if(leave_values["reference"] == property.active_lease_id && record["filed_at"] >= request["filed_at"])
+		if(leave_values["reference"] == property.get_payment_account_id() && record["filed_at"] >= request["filed_at"])
 			return FALSE
 	return TRUE
 

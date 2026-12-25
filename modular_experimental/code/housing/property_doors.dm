@@ -24,6 +24,7 @@
 /obj/structure/mineral_door/wood/experimental_property/Destroy()
 	if(SShousing)
 		SShousing.pending_property_doors -= src
+		SShousing.registered_property_doors -= src
 
 	return ..()
 
@@ -39,6 +40,9 @@
 	lockid = record.lock_id
 	lockhash = property_lockhash
 	keylock = TRUE
+	if(record.tenure_type == EXP_PROPERTY_TENURE_VACANT && !brokenstate && !lockbroken)
+		locked = TRUE
+	SShousing.registered_property_doors |= src
 
 	return TRUE
 
@@ -47,3 +51,22 @@
 	. = ..()
 	. -= list("icon_state", "density", "opacity")
 	. |= "property_id"
+
+/datum/controller/subsystem/housing/proc/refresh_property_locks(property_id)
+	for(var/obj/structure/mineral_door/wood/experimental_property/door as anything in registered_property_doors.Copy())
+		if(QDELETED(door) || door.property_id != property_id)
+			continue
+		if(!door.bind_property_lock())
+			log_world("EXPERIMENTAL HOUSING: Could not rekey a door for '[property_id]'.")
+			continue
+		// Rekey the lock, not the physical damage. Do not shut a door on a living mob.
+		if(door.brokenstate || door.lockbroken)
+			continue
+		door.locked = TRUE
+		if(door.door_opened && !door.isSwitchingStates)
+			var/occupied = FALSE
+			for(var/mob/living/occupant in get_turf(door))
+				occupied = TRUE
+				break
+			if(!occupied)
+				door.force_closed()

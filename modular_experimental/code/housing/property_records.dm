@@ -6,6 +6,11 @@
 	var/holder_name = null
 	var/tenure_type = EXP_PROPERTY_TENURE_VACANT
 	var/active_lease_id
+	var/active_mortgage_id
+	var/completed_mortgage_id
+	var/mortgage_down = 0
+	var/mortgage_principal = 0
+	var/mortgage_installment = 0
 
 	var/rent_amount = 0
 	var/rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
@@ -15,6 +20,7 @@
 	var/max_delinquent_rounds = 2
 
 	var/lock_id
+	var/lock_revision = 0
 
 
 /datum/experimental_property_record/New(
@@ -63,15 +69,23 @@
 		"holder_name" = holder_name,
 		"tenure_type" = tenure_type,
 		"active_lease_id" = active_lease_id,
+		"active_mortgage_id" = active_mortgage_id,
+		"completed_mortgage_id" = completed_mortgage_id,
+		"mortgage_down" = mortgage_down,
+		"mortgage_principal" = mortgage_principal,
+		"mortgage_installment" = mortgage_installment,
 		"rent_amount" = rent_amount,
 		"rent_interval_rounds" = rent_interval_rounds,
 		"rent_rounds_elapsed" = rent_rounds_elapsed,
 		"delinquent_rounds" = delinquent_rounds,
 		"max_delinquent_rounds" = max_delinquent_rounds,
+		"lock_revision" = lock_revision,
 		"lock_id" = lock_id
 	)
 
 /datum/controller/subsystem/housing/proc/get_property_record(property_id)
+	if(!istext(property_id) || !length(property_id))
+		return null
 	return property_records[property_id]
 
 
@@ -95,7 +109,11 @@
 	tenure_type = EXP_PROPERTY_TENURE_RENTED,
 	mob/actor = null,
 	lease_id = null,
-	lease_rent = null
+	lease_rent = null,
+	mortgage_id = null,
+	mortgage_down = 0,
+	mortgage_principal = 0,
+	mortgage_installment = 0
 )
 	var/datum/experimental_property_record/record = get_property_record(property_id)
 
@@ -105,7 +123,7 @@
 	if(record.tenure_type != EXP_PROPERTY_TENURE_VACANT || record.holder_id)
 		return FALSE
 
-	if(!(tenure_type in list(EXP_PROPERTY_TENURE_RENTED, EXP_PROPERTY_TENURE_OWNED)))
+	if(!(tenure_type in list(EXP_PROPERTY_TENURE_RENTED, EXP_PROPERTY_TENURE_OWNED, EXP_PROPERTY_TENURE_MORTGAGED)))
 		return FALSE
 
 	var/normalized_holder_id = normalize_property_holder_id(holder_id)
@@ -120,11 +138,22 @@
 		return FALSE
 
 
+	if(tenure_type == EXP_PROPERTY_TENURE_MORTGAGED)
+		if(!istext(mortgage_id) || !length(mortgage_id) || lease_id || !experimental_valid_mortgage_terms(mortgage_down, mortgage_principal, mortgage_installment))
+			return FALSE
+	else if(mortgage_id)
+		return FALSE
+
 	var/old_holder_id = record.holder_id
 	var/old_holder_name = record.holder_name
 	var/old_tenure_type = record.tenure_type
 	var/old_delinquent_rounds = record.delinquent_rounds
 	var/old_lease_id = record.active_lease_id
+	var/old_mortgage_id = record.active_mortgage_id
+	var/old_completed_mortgage_id = record.completed_mortgage_id
+	var/old_mortgage_down = record.mortgage_down
+	var/old_mortgage_principal = record.mortgage_principal
+	var/old_mortgage_installment = record.mortgage_installment
 	var/old_rent = record.rent_amount
 	var/old_rent_interval = record.rent_interval_rounds
 	var/old_rent_rounds = record.rent_rounds_elapsed
@@ -135,9 +164,14 @@
 	record.tenure_type = tenure_type
 	record.delinquent_rounds = 0
 	record.active_lease_id = lease_id
+	record.active_mortgage_id = mortgage_id
+	record.completed_mortgage_id = null
+	record.mortgage_down = mortgage_down
+	record.mortgage_principal = mortgage_principal
+	record.mortgage_installment = mortgage_installment
 	record.rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
 	record.rent_rounds_elapsed = 0
-	record.lease_started_this_round = !!lease_id
+	record.lease_started_this_round = !!(lease_id || mortgage_id)
 	if(lease_id)
 		record.rent_amount = lease_rent
 
@@ -147,6 +181,11 @@
 		record.tenure_type = old_tenure_type
 		record.delinquent_rounds = old_delinquent_rounds
 		record.active_lease_id = old_lease_id
+		record.active_mortgage_id = old_mortgage_id
+		record.completed_mortgage_id = old_completed_mortgage_id
+		record.mortgage_down = old_mortgage_down
+		record.mortgage_principal = old_mortgage_principal
+		record.mortgage_installment = old_mortgage_installment
 		record.rent_amount = old_rent
 		record.rent_interval_rounds = old_rent_interval
 		record.rent_rounds_elapsed = old_rent_rounds
@@ -183,7 +222,8 @@
 
 /datum/controller/subsystem/housing/proc/clear_property_holder(
 	property_id,
-	mob/actor = null
+	mob/actor = null,
+	eviction_notice_id = null
 )
 	var/datum/experimental_property_record/record = get_property_record(property_id)
 
@@ -191,32 +231,48 @@
 		return FALSE
 
 	if(record.tenure_type == EXP_PROPERTY_TENURE_VACANT && !record.holder_id)
-		return TRUE
+		return !eviction_notice_id
 
-	// Administrative clears remain possible; a Landwarden cannot evict protected tenants.
-	if(experimental_housing_document_official(actor) && is_property_eviction_protected(property_id))
-		to_chat(actor, span_warning("This tenancy is protected by a leave of absence or pending request."))
-		return FALSE
+	// Staff clears remain possible. IC repossession requires a current, executable notice.
+	if(experimental_housing_document_official(actor))
+		if(!can_execute_property_eviction(get_housing_document(eviction_notice_id), record))
+			to_chat(actor, span_warning("A valid eviction notice and expired grace period are required."))
+			return FALSE
 
 	var/old_holder_id = record.holder_id
 	var/old_holder_name = record.holder_name
 	var/old_tenure_type = record.tenure_type
 	var/old_delinquent_rounds = record.delinquent_rounds
 	var/old_lease_id = record.active_lease_id
+	var/old_mortgage_id = record.active_mortgage_id
+	var/old_completed_mortgage_id = record.completed_mortgage_id
+	var/old_mortgage_down = record.mortgage_down
+	var/old_mortgage_principal = record.mortgage_principal
+	var/old_mortgage_installment = record.mortgage_installment
 	var/old_rent = record.rent_amount
 	var/old_rent_interval = record.rent_interval_rounds
 	var/old_rent_rounds = record.rent_rounds_elapsed
 	var/old_lease_started = record.lease_started_this_round
+
+	var/old_lock_id = record.lock_id
+	var/old_lock_revision = record.lock_revision
 
 	record.holder_id = null
 	record.holder_name = null
 	record.tenure_type = EXP_PROPERTY_TENURE_VACANT
 	record.delinquent_rounds = 0
 	record.active_lease_id = null
+	record.active_mortgage_id = null
+	record.completed_mortgage_id = null
+	record.mortgage_down = 0
+	record.mortgage_principal = 0
+	record.mortgage_installment = 0
+	record.lock_revision++
+	record.lock_id = "[experimental_property_make_lock_id(property_id)]_r[record.lock_revision]"
 	record.rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
 	record.rent_rounds_elapsed = 0
 	record.lease_started_this_round = FALSE
-	if(old_lease_id)
+	if(old_lease_id || old_mortgage_id)
 		var/list/definition = property_definitions[property_id]
 		if(definition)
 			record.rent_amount = definition["rent_amount"]
@@ -227,13 +283,21 @@
 		record.tenure_type = old_tenure_type
 		record.delinquent_rounds = old_delinquent_rounds
 		record.active_lease_id = old_lease_id
+		record.active_mortgage_id = old_mortgage_id
+		record.completed_mortgage_id = old_completed_mortgage_id
+		record.mortgage_down = old_mortgage_down
+		record.mortgage_principal = old_mortgage_principal
+		record.mortgage_installment = old_mortgage_installment
 		record.rent_amount = old_rent
 		record.rent_interval_rounds = old_rent_interval
 		record.rent_rounds_elapsed = old_rent_rounds
 		record.lease_started_this_round = old_lease_started
+		record.lock_revision = old_lock_revision
+		record.lock_id = old_lock_id
 
 		return FALSE
 
+	refresh_property_locks(property_id)
 	var/actor_name = actor ? key_name(actor) : "SYSTEM"
 
 	log_game(
@@ -396,7 +460,8 @@
 	if(!(tenure_type in list(
 		EXP_PROPERTY_TENURE_VACANT,
 		EXP_PROPERTY_TENURE_RENTED,
-		EXP_PROPERTY_TENURE_OWNED
+		EXP_PROPERTY_TENURE_OWNED,
+		EXP_PROPERTY_TENURE_MORTGAGED
 	)))
 		return null
 
@@ -415,11 +480,23 @@
 		record.active_lease_id = data["active_lease_id"]
 		// Existing signed weekly leases retain their original terms.
 		record.rent_interval_rounds = 1
-	if(data["rent_interval_rounds"] in list(1, EXP_HOUSING_RENT_INTERVAL_ROUNDS))
+	if(tenure_type == EXP_PROPERTY_TENURE_MORTGAGED)
+		if(!istext(data["active_mortgage_id"]) || !length(data["active_mortgage_id"]) || !experimental_valid_mortgage_terms(data["mortgage_down"], data["mortgage_principal"], data["mortgage_installment"]))
+			qdel(record)
+			return null
+		record.active_mortgage_id = data["active_mortgage_id"]
+		record.mortgage_down = data["mortgage_down"]
+		record.mortgage_principal = data["mortgage_principal"]
+		record.mortgage_installment = data["mortgage_installment"]
+	if(tenure_type == EXP_PROPERTY_TENURE_OWNED && istext(data["completed_mortgage_id"]))
+		record.completed_mortgage_id = data["completed_mortgage_id"]
+	if(tenure_type != EXP_PROPERTY_TENURE_MORTGAGED && (data["rent_interval_rounds"] in list(1, EXP_HOUSING_RENT_INTERVAL_ROUNDS)))
 		record.rent_interval_rounds = data["rent_interval_rounds"]
-	if(record.active_lease_id && isnum(data["rent_rounds_elapsed"]))
+	if((record.active_lease_id || record.active_mortgage_id) && isnum(data["rent_rounds_elapsed"]))
 		record.rent_rounds_elapsed = max(0, floor(data["rent_rounds_elapsed"]))
 
+	if(isnum(data["lock_revision"]))
+		record.lock_revision = max(0, floor(data["lock_revision"]))
 	if(istext(data["lock_id"]) && length(data["lock_id"]))
 		record.lock_id = data["lock_id"]
 

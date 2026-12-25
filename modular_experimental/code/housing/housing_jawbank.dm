@@ -40,10 +40,10 @@
 
 /obj/structure/roguemachine/vaultbank/housing/attackby(obj/item/I, mob/living/user, params)
 	if(istype(I, /obj/item/roguecoin) && !istype(I, /obj/item/roguecoin/gilbranze) && !istype(I, /obj/item/roguecoin/inqcoin) && user.canUseTopic(src, BE_CLOSE) && user.is_holding(I) && length(SShousing.get_payable_rent_properties(user)))
-		var/choice = alert(user, "Apply these coins to a lease or deposit them into the registry's coffers?", "Land Registry", "Pay rent", "General deposit", "Cancel")
+		var/choice = alert(user, "Apply these coins to a property account or deposit them into the registry's coffers?", "Land Registry", "Pay housing dues", "General deposit", "Cancel")
 		if(QDELETED(src) || QDELETED(I) || QDELETED(user) || !user.canUseTopic(src, BE_CLOSE) || !user.is_holding(I))
 			return
-		if(choice == "Pay rent")
+		if(choice == "Pay housing dues")
 			SShousing.accept_rent_coins(src, I, user)
 			return
 		if(choice != "General deposit")
@@ -137,7 +137,7 @@
 		return 0
 	return housing_rent_paid[lease_id] || 0
 
-/datum/controller/subsystem/treasury/proc/credit_housing_rent(lease_id, property_id, amount, mob/living/user)
+/datum/controller/subsystem/treasury/proc/credit_housing_rent(lease_id, property_id, amount, mob/living/user, payment_kind = "Rent")
 	if(!housing_fund || !istext(lease_id) || !length(lease_id) || !isnum(amount) || amount <= 0 || amount != round(amount))
 		return FALSE
 	var/list/paid = housing_rent_paid.Copy()
@@ -146,8 +146,8 @@
 		return FALSE
 	housing_rent_paid = paid
 	housing_fund.balance += amount
-	log_fund_entry(new /datum/treasury_entry("mint", null, housing_fund, amount, "Rent [lease_id] ([property_id]) paid by [user.real_name]"))
-	log_game("EXPERIMENTAL HOUSING: [key_name(user)] paid [amount]m for lease '[lease_id]' of '[property_id]'.")
+	log_fund_entry(new /datum/treasury_entry("mint", null, housing_fund, amount, "[payment_kind] [lease_id] ([property_id]) paid by [user.real_name]"))
+	log_game("EXPERIMENTAL HOUSING: [key_name(user)] paid [amount]m for [payment_kind] account '[lease_id]' of '[property_id]'.")
 	return TRUE
 
 #undef EXP_HOUSING_TREASURY_PATH

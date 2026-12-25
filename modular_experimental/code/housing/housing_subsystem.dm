@@ -13,6 +13,7 @@ SUBSYSTEM_DEF(housing)
 	var/list/property_definitions = list()
 	var/list/property_records = list()
 	var/list/pending_property_doors = list()
+	var/list/registered_property_doors = list()
 
 /datum/controller/subsystem/housing/Initialize()
 	log_world("EXPERIMENTAL HOUSING: [length(property_turfs)] property region\s registered.")
@@ -24,6 +25,11 @@ SUBSYSTEM_DEF(housing)
 
 	load_property_records()
 	load_housing_documents()
+	if(SStreasury?.housing_fund)
+		for(var/property_id in property_records)
+			var/datum/experimental_property_record/property = property_records[property_id]
+			if(property.has_mortgage_account())
+				complete_property_mortgage(property)
 	load_persistent_properties()
 
 	for(var/obj/structure/mineral_door/wood/experimental_property/door as anything in pending_property_doors)
@@ -378,6 +384,11 @@ SUBSYSTEM_DEF(housing)
 
 	if(!is_property_holder(property_id, recipient.client.ckey))
 		return FALSE
+	if(!property_entry_paid(record))
+		to_chat(recipient, span_warning("The mortgage deposit must be paid before a key can be issued."))
+		return FALSE
+	if(record.has_mortgage_account())
+		complete_property_mortgage(record)
 
 	var/obj/item/roguekey/experimental_property/key = create_property_key(property_id, recipient)
 
@@ -399,15 +410,16 @@ SUBSYSTEM_DEF(housing)
 		var/can_request_key = FALSE
 
 		if(isliving(user) && user.client && !is_vacant)
-			can_request_key = is_property_holder(record.property_id, user.client.ckey)
+			can_request_key = is_property_holder(record.property_id, user.client.ckey) && property_entry_paid(record)
 
-		var/list/rent = get_property_rent_status(record)
+		var/list/rent = get_property_payment_status(record)
 		properties += list(list(
 			"property_id" = record.property_id,
 			"property_type" = record.property_type,
 			"holder_name" = record.holder_name,
 			"tenure_type" = record.tenure_type,
-			"rent_amount" = record.rent_amount,
+			"rent_amount" = record.has_mortgage_account() ? record.mortgage_installment : (record.tenure_type == EXP_PROPERTY_TENURE_OWNED ? 0 : record.rent_amount),
+			"payment_kind" = record.has_mortgage_account() ? "MORTGAGE" : "RENT",
 			"rent_interval_rounds" = record.rent_interval_rounds,
 			"delinquent_rounds" = rent ? rent["delinquent_rounds"] : record.delinquent_rounds,
 			"is_vacant" = is_vacant,

@@ -44,7 +44,7 @@
 		),
 		"mortgage" = list(
 			"title" = "Mortgage agreement",
-			"fields" = list("property_id" = "Property", "borrower" = "Borrower", "principal" = "Principal (mammons)", "repayment" = "Repayment and due dates", "terms" = "Conditions of the loan"),
+			"fields" = list("property_id" = "Property", "borrower" = "Borrower", "down_payment" = "Deposit (mammons)", "principal" = "Financed price (mammons, excluding deposit)", "repayment" = "Installment (mammons)", "interval" = "Payment interval", "terms" = "Conditions of purchase"),
 			"signatures" = list("borrower" = "Borrower", "landwarden" = "Landwarden")
 		),
 		"arrears" = list(
@@ -54,7 +54,7 @@
 		),
 		"eviction" = list(
 			"title" = "Eviction order",
-			"fields" = list("property_id" = "Property", "tenant" = "Tenant", "deadline" = "Date to vacate", "reason" = "Grounds and relevant agreement"),
+			"fields" = list("property_id" = "Property", "tenant" = "Tenant or borrower", "reference" = "Active agreement", "deadline" = "Grace period", "reason" = "Grounds for eviction"),
 			"signatures" = list("landwarden" = "Landwarden")
 		),
 		"transfer" = list(
@@ -113,8 +113,10 @@
 		filed_name = filer["name"]
 		filed_at = record["filed_at"]
 		leave_expires_at = record["expires_at"]
-	else if(form_id == "lease")
+	else if(form_id in list("lease", "mortgage"))
 		form_values["interval"] = EXP_HOUSING_LEASE_INTERVAL
+	else if(form_id == "eviction")
+		form_values["deadline"] = EXP_HOUSING_EVICTION_DEADLINE
 	refresh_document()
 	return TRUE
 
@@ -142,9 +144,9 @@
 	for(var/field in labels)
 		var/value = form_values[field]
 		var/display = length(value) ? html_encode(value) : "_____"
-		if(form_id == "lease" && field == "tenant" && !value)
-			display = "Set when the tenant signs"
-		if(include_field_links && !archive_id && !length(form_signatures) && !(form_id == "lease" && (field in list("tenant", "interval"))))
+		if(((form_id == "lease" && field == "tenant") || (form_id == "mortgage" && field == "borrower")) && !value)
+			display = "Set when the holder signs"
+		if(include_field_links && !archive_id && !length(form_signatures) && !((form_id == "lease" && (field in list("tenant", "interval"))) || (form_id == "mortgage" && (field in list("borrower", "interval"))) || (form_id == "eviction" && (field in list("tenant", "reference", "deadline")))))
 			display = "<a href='?src=[REF(src)];document_field=[field]'>[display]</a>"
 		output += "<b>[labels[field]]:</b> [display]<br><br>"
 	output += "<hr>"
@@ -162,7 +164,7 @@
 		return FALSE
 	var/list/labels = form["fields"]
 	for(var/field in labels)
-		if(allow_unsigned_tenant && form_id == "lease" && field == "tenant")
+		if(allow_unsigned_tenant && ((form_id == "lease" && field == "tenant") || (form_id == "mortgage" && field == "borrower")))
 			continue
 		var/value = form_values[field]
 		if(!istext(value) || !length(trim(value)))
@@ -201,7 +203,7 @@
 	var/revision = document_revision
 	if(field)
 		var/list/labels = form["fields"]
-		if(!(field in labels) || length(form_signatures) || (form_id == "lease" && (field in list("tenant", "interval"))))
+		if(!(field in labels) || length(form_signatures) || ((form_id == "lease" && (field in list("tenant", "interval"))) || (form_id == "mortgage" && (field in list("borrower", "interval"))) || (form_id == "eviction" && (field in list("tenant", "reference", "deadline")))))
 			return
 		var/value
 		if(form_id == "lease" && field == "rent")
@@ -209,6 +211,11 @@
 			if(isnull(rent) || rent <= 0 || rent > EXP_HOUSING_LEASE_MAX_RENT || rent != round(rent))
 				return
 			value = "[rent]"
+		else if(form_id == "mortgage" && (field in list("down_payment", "principal", "repayment")))
+			var/amount = input(user, labels[field], "Mortgage agreement", text2num("[form_values[field]]") || 0) as num|null
+			if(isnull(amount) || amount <= 0 || amount > EXP_HOUSING_MORTGAGE_MAX_AMOUNT || amount != round(amount))
+				return
+			value = "[amount]"
 		else if((form_id in list("leave", "leave_request")) && field == "duration")
 			var/list/terms = experimental_housing_leave_terms()
 			var/list/options = list()
@@ -216,26 +223,12 @@
 				options += term
 			value = input(user, "Choose the term of leave (8 weeks per real day).", labels[field]) as null|anything in options
 		else if((form_id in list("leave", "leave_request")) && field == "reference")
-			var/property_id = form_values["property_id"]
-			if(!property_id)
-				to_chat(user, span_warning("Select the property first."))
+			var/datum/experimental_property_record/property = SShousing.get_property_record(form_values["property_id"])
+			var/account_id = property?.get_payment_account_id()
+			if(!account_id)
+				to_chat(user, span_warning("Select a property with an active lease or mortgage first."))
 				return
-			var/datum/experimental_property_record/property = SShousing.get_property_record(property_id)
-			var/list/leases = list()
-			if(property?.holder_id && property.tenure_type == EXP_PROPERTY_TENURE_RENTED)
-				for(var/document_id in SShousing.housing_documents)
-					var/list/lease = SShousing.housing_documents[document_id]
-					if(lease["form"] != "lease" || (property.active_lease_id && document_id != property.active_lease_id))
-						continue
-					var/list/values = lease["fields"]
-					var/list/signatures = lease["signatures"]
-					var/list/tenant = signatures["tenant"]
-					if(values["property_id"] == property_id && tenant["ckey"] == property.holder_id)
-						leases += document_id
-			if(!length(leases))
-				to_chat(user, span_warning("Select a property with a filed lease for its tenant first."))
-				return
-			value = input(user, "Which lease is this leave granted under?", labels[field]) as null|anything in leases
+			value = account_id
 		else if((form_id in list("leave", "leave_request")) && field == "fee")
 			var/fee = input(user, form_id == "leave_request" ? "Offered payment in mammons." : "Agreed payment in mammons.", labels[field], text2num("[form_values[field]]") || 0) as num|null
 			if(isnull(fee) || fee < 0 || fee != round(fee))
@@ -245,9 +238,11 @@
 			var/list/properties = list()
 			for(var/property_id in SShousing.property_records)
 				var/datum/experimental_property_record/property = SShousing.property_records[property_id]
-				if((form_id in list("lease", "application")) && (property.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_VACANT))
+				if((form_id in list("lease", "application", "mortgage")) && (property.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_VACANT))
 					continue
-				if(form_id == "leave_request" && (!property?.active_lease_id || property.holder_id != user.ckey))
+				if(form_id == "leave_request" && (!property?.get_payment_account_id() || property.holder_id != user.ckey || !SShousing.property_entry_paid(property)))
+					continue
+				if(form_id == "eviction" && !property?.get_payment_account_id())
 					continue
 				properties += property_id
 			if(!length(properties))
@@ -266,6 +261,10 @@
 			else if(form_id == "lease")
 				var/datum/experimental_property_record/property = SShousing.get_property_record(value)
 				form_values["rent"] = property?.rent_amount > 0 ? "[property.rent_amount]" : null
+			else if(form_id == "eviction")
+				var/datum/experimental_property_record/property = SShousing.get_property_record(value)
+				form_values["tenant"] = property?.holder_name
+				form_values["reference"] = property?.get_payment_account_id()
 		form_values[field] = value
 		log_paper("[key_name(user)] filled [form_id] field [field]: [value]")
 	else
@@ -275,7 +274,10 @@
 		if(form_id == "lease" && slot == "landwarden" && !form_signatures["tenant"])
 			to_chat(user, span_warning("The tenant must sign the lease first."))
 			return
-		if(!fields_complete(form_id == "lease" && slot == "tenant"))
+		if(form_id == "mortgage" && slot == "landwarden" && !form_signatures["borrower"])
+			to_chat(user, span_warning("The borrower must sign the mortgage first."))
+			return
+		if(!fields_complete((form_id == "lease" && slot == "tenant") || (form_id == "mortgage" && slot == "borrower")))
 			to_chat(user, span_warning("Finish filling out the form before signing it."))
 			return
 		if(slot == "landwarden" && !experimental_housing_document_official(user))
@@ -292,6 +294,11 @@
 			return
 		if(form_id == "lease" && slot == "tenant")
 			form_values["tenant"] = user.real_name
+		if(form_id == "mortgage" && slot == "borrower")
+			if(!experimental_valid_mortgage_terms(text2num(form_values["down_payment"]), text2num(form_values["principal"]), text2num(form_values["repayment"])))
+				to_chat(user, span_warning("These mortgage terms are invalid."))
+				return
+			form_values["borrower"] = user.real_name
 		form_signatures[slot] = list("name" = user.real_name, "ckey" = user.ckey, "signed_at" = world.realtime)
 		log_paper("[key_name(user)] signed [form_id] as [slot].")
 	document_revision++
@@ -330,6 +337,8 @@
 	var/next_housing_document_id = 1
 
 /datum/controller/subsystem/housing/proc/get_housing_document(document_id)
+	if(!istext(document_id) || !length(document_id))
+		return null
 	return housing_documents[uppertext(document_id)]
 
 /datum/controller/subsystem/housing/proc/valid_housing_document(list/record)
@@ -346,9 +355,20 @@
 		return FALSE
 	if(!istext(record["id"]) || !isnum(record["filed_at"]) || !istext(filer["name"]) || !istext(filer["ckey"]))
 		return FALSE
+	// Legacy paperwork remains readable but never activates a mortgage or eviction.
+	var/legacy_mortgage = record["form"] == "mortgage" && isnull(values["down_payment"])
+	var/legacy_eviction = record["form"] == "eviction" && isnull(values["reference"])
 	var/list/fields = form["fields"]
 	for(var/field in fields)
+		if((legacy_mortgage && (field in list("down_payment", "interval"))) || (legacy_eviction && field == "reference"))
+			continue
 		if(!istext(values[field]) || !length(trim(values[field])))
+			return FALSE
+	if(record["form"] == "mortgage" && !legacy_mortgage)
+		if(values["interval"] != EXP_HOUSING_LEASE_INTERVAL || !experimental_valid_mortgage_terms(text2num(values["down_payment"]), text2num(values["principal"]), text2num(values["repayment"])))
+			return FALSE
+	if(record["form"] == "eviction" && !legacy_eviction)
+		if(values["deadline"] != EXP_HOUSING_EVICTION_DEADLINE || !istext(record["holder_id"]) || !isnum(record["cure_total"]) || record["cure_total"] <= 0 || !isnum(record["execute_after"]) || record["execute_after"] < EXP_HOUSING_EVICTION_GRACE_ROUNDS)
 			return FALSE
 	if(record["form"] in list("leave", "leave_request"))
 		var/list/terms = experimental_housing_leave_terms()
@@ -401,6 +421,10 @@
 
 	if((document.form_id in list("application", "leave_request")) && !can_file_public_housing_request(document, user))
 		return null
+	if(document.form_id == "mortgage" && !can_file_property_mortgage(document, user))
+		return null
+	if(document.form_id == "eviction" && !can_file_property_eviction(document, user))
+		return null
 	if(document.form_id == "lease" && !can_file_property_lease(document, user))
 		return null
 	if(document.form_id == "leave" && !can_file_property_leave(document, user))
@@ -422,6 +446,14 @@
 		"filed_by" = list("name" = user.real_name, "ckey" = user.ckey),
 		"filed_at" = world.realtime
 	)
+	if(document.form_id == "eviction")
+		var/datum/experimental_property_record/property = get_property_record(property_id)
+		var/list/status = get_property_payment_status(property)
+		if(!status)
+			return null
+		record["holder_id"] = property.holder_id
+		record["cure_total"] = status["assessed"]
+		record["execute_after"] = property.rent_rounds_elapsed + EXP_HOUSING_EVICTION_GRACE_ROUNDS
 	if(document.form_id == "leave")
 		if(document.source_leave_request_id)
 			record["request_id"] = document.source_leave_request_id
@@ -457,6 +489,20 @@
 			to_chat(user, span_warning("The lease could not be activated. The property has not been let."))
 			return null
 		to_chat(user, span_notice("The lease is active. The tenant may now request their key at the registry."))
+	else if(document.form_id == "mortgage")
+		var/list/signatures = saved["signatures"]
+		var/list/borrower = signatures["borrower"]
+		var/list/values = saved["fields"]
+		if(!assign_property_holder(property_id, borrower["ckey"], borrower["name"], EXP_PROPERTY_TENURE_MORTGAGED, user, null, null, document_id, text2num(values["down_payment"]), text2num(values["principal"]), text2num(values["repayment"])))
+			if(!fdel(path))
+				next_housing_document_id++
+				housing_documents[document_id] = saved
+				log_world("EXPERIMENTAL HOUSING: Could not remove inactive mortgage '[document_id]'.")
+			to_chat(user, span_warning("The mortgage could not be activated."))
+			return null
+		to_chat(user, span_notice("Mortgage active. The borrower may pay the deposit at the Rentclerk; keys are withheld until the deposit is paid."))
+	else if(document.form_id == "eviction")
+		to_chat(user, span_notice("Eviction notice filed. The tenant has three completed payment rounds to cure the notice."))
 
 	next_housing_document_id++
 	housing_documents[document_id] = saved
@@ -487,7 +533,7 @@
 	if(!istext(property_id) || !length(property_id))
 		return null
 	var/datum/experimental_property_record/property = get_property_record(property_id)
-	if(!property?.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_RENTED)
+	if(!property?.holder_id || !(property.tenure_type in list(EXP_PROPERTY_TENURE_RENTED, EXP_PROPERTY_TENURE_MORTGAGED)))
 		return null
 	var/list/active_leave
 	for(var/document_id in housing_documents)
@@ -495,7 +541,7 @@
 		if(record["form"] != "leave" || record["expires_at"] <= world.realtime)
 			continue
 		var/list/values = record["fields"]
-		if(values["property_id"] != property_id || (property.active_lease_id && uppertext(values["reference"]) != property.active_lease_id))
+		if(values["property_id"] != property_id || (property.get_payment_account_id() && uppertext(values["reference"]) != property.get_payment_account_id()))
 			continue
 		var/list/signatures = record["signatures"]
 		var/list/tenant = signatures["tenant"]
@@ -513,18 +559,8 @@
 	var/property_id = values["property_id"]
 	var/datum/experimental_property_record/property = get_property_record(property_id)
 	var/list/tenant = document.form_signatures["tenant"]
-	if(!property?.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_RENTED || tenant["ckey"] != property.holder_id)
-		to_chat(user, span_warning("The current tenant must sign the leave of absence."))
-		return FALSE
-	var/list/lease = get_housing_document(values["reference"])
-	if(!islist(lease) || lease["form"] != "lease")
-		to_chat(user, span_warning("A filed lease is required."))
-		return FALSE
-	var/list/lease_values = lease["fields"]
-	var/list/lease_signatures = lease["signatures"]
-	var/list/lease_tenant = lease_signatures["tenant"]
-	if(lease_values["property_id"] != property_id || lease_tenant["ckey"] != property.holder_id || (property.active_lease_id && lease["id"] != property.active_lease_id))
-		to_chat(user, span_warning("The referenced lease does not belong to this tenancy."))
+	if(!property?.get_payment_account_id() || tenant["ckey"] != property.holder_id || property.get_payment_account_id() != uppertext(values["reference"]) || !property_entry_paid(property))
+		to_chat(user, span_warning("The current tenant or borrower must sign under their active, eligible agreement."))
 		return FALSE
 	var/list/terms = experimental_housing_leave_terms()
 	if(!terms[values["duration"]])
