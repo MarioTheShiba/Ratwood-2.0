@@ -5,6 +5,7 @@
 	var/holder_id = null
 	var/holder_name = null
 	var/tenure_type = EXP_PROPERTY_TENURE_VACANT
+	var/active_lease_id
 
 	var/rent_amount = 0
 	var/delinquent_rounds = 0
@@ -58,6 +59,7 @@
 		"holder_id" = holder_id,
 		"holder_name" = holder_name,
 		"tenure_type" = tenure_type,
+		"active_lease_id" = active_lease_id,
 		"rent_amount" = rent_amount,
 		"delinquent_rounds" = delinquent_rounds,
 		"max_delinquent_rounds" = max_delinquent_rounds,
@@ -86,7 +88,9 @@
 	holder_id,
 	holder_name,
 	tenure_type = EXP_PROPERTY_TENURE_RENTED,
-	mob/actor = null
+	mob/actor = null,
+	lease_id = null,
+	lease_rent = null
 )
 	var/datum/experimental_property_record/record = get_property_record(property_id)
 
@@ -107,22 +111,32 @@
 	if(!istext(holder_name) || !length(holder_name))
 		return FALSE
 
+	if(lease_id && (tenure_type != EXP_PROPERTY_TENURE_RENTED || !istext(lease_id) || !isnum(lease_rent) || lease_rent <= 0 || lease_rent != round(lease_rent)))
+		return FALSE
+
 
 	var/old_holder_id = record.holder_id
 	var/old_holder_name = record.holder_name
 	var/old_tenure_type = record.tenure_type
 	var/old_delinquent_rounds = record.delinquent_rounds
+	var/old_lease_id = record.active_lease_id
+	var/old_rent = record.rent_amount
 
 	record.holder_id = normalized_holder_id
 	record.holder_name = holder_name
 	record.tenure_type = tenure_type
 	record.delinquent_rounds = 0
+	record.active_lease_id = lease_id
+	if(lease_id)
+		record.rent_amount = lease_rent
 
 	if(!write_property_record(record))
 		record.holder_id = old_holder_id
 		record.holder_name = old_holder_name
 		record.tenure_type = old_tenure_type
 		record.delinquent_rounds = old_delinquent_rounds
+		record.active_lease_id = old_lease_id
+		record.rent_amount = old_rent
 
 		return FALSE
 
@@ -169,17 +183,26 @@
 	var/old_holder_name = record.holder_name
 	var/old_tenure_type = record.tenure_type
 	var/old_delinquent_rounds = record.delinquent_rounds
+	var/old_lease_id = record.active_lease_id
+	var/old_rent = record.rent_amount
 
 	record.holder_id = null
 	record.holder_name = null
 	record.tenure_type = EXP_PROPERTY_TENURE_VACANT
 	record.delinquent_rounds = 0
+	record.active_lease_id = null
+	if(old_lease_id)
+		var/list/definition = property_definitions[property_id]
+		if(definition)
+			record.rent_amount = definition["rent_amount"]
 
 	if(!write_property_record(record))
 		record.holder_id = old_holder_id
 		record.holder_name = old_holder_name
 		record.tenure_type = old_tenure_type
 		record.delinquent_rounds = old_delinquent_rounds
+		record.active_lease_id = old_lease_id
+		record.rent_amount = old_rent
 
 		return FALSE
 
@@ -276,21 +299,34 @@
 
 	var/verify_text = file2text(temp_path)
 
-	if(!length(verify_text) || !islist(json_decode(verify_text)))
+	if(!length(verify_text) || !islist(safe_json_decode(verify_text)))
 		fdel(temp_path)
 		return FALSE
 
+	// Keep the previous record until the replacement has been copied successfully.
+	var/backup_path = "[save_path].backup.tmp"
 	if(fexists(save_path))
+		if(fexists(backup_path) && !fdel(backup_path))
+			fdel(temp_path)
+			return FALSE
+		if(!fcopy(save_path, backup_path))
+			fdel(temp_path)
+			return FALSE
 		if(!fdel(save_path))
 			fdel(temp_path)
 			return FALSE
 
-	if(!fcopy(temp_path, save_path))
+	if(!fcopy(temp_path, save_path) || file2text(save_path) != verify_text)
+		if(fexists(save_path))
+			fdel(save_path)
+		if(fexists(backup_path) && !fcopy(backup_path, save_path))
+			log_world("EXPERIMENTAL HOUSING: Could not restore '[record.property_id]' from backup.")
 		fdel(temp_path)
 		return FALSE
 
 	fdel(temp_path)
-
+	if(fexists(backup_path))
+		fdel(backup_path)
 	return TRUE
 
 
@@ -305,7 +341,7 @@
 	if(!length(raw_text))
 		return null
 
-	var/list/data = json_decode(raw_text)
+	var/list/data = safe_json_decode(raw_text)
 
 	if(!islist(data))
 		return null
@@ -347,6 +383,8 @@
 	record.holder_name = data["holder_name"]
 	record.tenure_type = tenure_type
 	record.delinquent_rounds = max(0, round(data["delinquent_rounds"]))
+	if(tenure_type == EXP_PROPERTY_TENURE_RENTED && istext(data["active_lease_id"]))
+		record.active_lease_id = data["active_lease_id"]
 
 	if(istext(data["lock_id"]) && length(data["lock_id"]))
 		record.lock_id = data["lock_id"]
@@ -365,12 +403,29 @@
 
 		var/save_path = experimental_property_get_record_path(property_id)
 
-		if(save_path && fexists(save_path))
-			if(load_property_record(property_id))
+		if(save_path)
+			var/backup_path = "[save_path].backup.tmp"
+			if(fexists(save_path) && load_property_record(property_id))
 				loaded++
-			else
+				if(fexists(backup_path))
+					fdel(backup_path)
+				continue
+
+			// A restart during replacement may leave the last good record in its backup.
+			if(fexists(backup_path))
+				if(fexists(save_path))
+					fdel(save_path)
+				if(fcopy(backup_path, save_path) && load_property_record(property_id))
+					fdel(backup_path)
+					loaded++
+					log_world("EXPERIMENTAL HOUSING: Restored property record '[property_id]' from backup.")
+				else
+					log_world("EXPERIMENTAL HOUSING: Failed to recover property record '[property_id]'.")
+				continue
+
+			if(fexists(save_path))
 				log_world("EXPERIMENTAL HOUSING: Failed to load property record '[property_id]'.")
-			continue
+				continue
 
 		var/datum/experimental_property_record/record = create_property_record(property_id)
 
