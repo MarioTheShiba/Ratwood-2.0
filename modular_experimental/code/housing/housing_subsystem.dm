@@ -401,6 +401,7 @@ SUBSYSTEM_DEF(housing)
 		if(isliving(user) && user.client && !is_vacant)
 			can_request_key = is_property_holder(record.property_id, user.client.ckey)
 
+		var/list/rent = get_property_rent_status(record)
 		properties += list(list(
 			"property_id" = record.property_id,
 			"property_type" = record.property_type,
@@ -408,7 +409,7 @@ SUBSYSTEM_DEF(housing)
 			"tenure_type" = record.tenure_type,
 			"rent_amount" = record.rent_amount,
 			"rent_interval_rounds" = record.rent_interval_rounds,
-			"delinquent_rounds" = record.delinquent_rounds,
+			"delinquent_rounds" = rent ? rent["delinquent_rounds"] : record.delinquent_rounds,
 			"is_vacant" = is_vacant,
 			"can_request_key" = can_request_key
 		))

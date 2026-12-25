@@ -124,6 +124,7 @@
 	set waitfor = FALSE
 
 	log_game("The round has ended.")
+	SShousing.close_rent_round()
 	dump_chronicle_stats() // weekly economy-stats disk dump (data/chronicle_stats/)
 
 	to_chat(world, "<BR><BR><BR><span class='reallybig'>So ends this tale on Ratwood Keep.</span>")

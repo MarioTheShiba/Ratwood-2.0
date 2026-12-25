@@ -394,7 +394,7 @@
 
 	var/document_id = "D[next_housing_document_id]"
 	var/path = "[EXP_HOUSING_DOCUMENT_DIRECTORY][document_id].json"
-	while(fexists(path) || housing_documents[document_id])
+	while(fexists(path) || housing_documents[document_id] || SStreasury?.get_housing_rent_paid(document_id))
 		next_housing_document_id++
 		document_id = "D[next_housing_document_id]"
 		path = "[EXP_HOUSING_DOCUMENT_DIRECTORY][document_id].json"

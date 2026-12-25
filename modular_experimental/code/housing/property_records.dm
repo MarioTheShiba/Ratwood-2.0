@@ -9,6 +9,8 @@
 
 	var/rent_amount = 0
 	var/rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
+	var/rent_rounds_elapsed = 0
+	var/lease_started_this_round = FALSE
 	var/delinquent_rounds = 0
 	var/max_delinquent_rounds = 2
 
@@ -63,6 +65,7 @@
 		"active_lease_id" = active_lease_id,
 		"rent_amount" = rent_amount,
 		"rent_interval_rounds" = rent_interval_rounds,
+		"rent_rounds_elapsed" = rent_rounds_elapsed,
 		"delinquent_rounds" = delinquent_rounds,
 		"max_delinquent_rounds" = max_delinquent_rounds,
 		"lock_id" = lock_id
@@ -124,6 +127,8 @@
 	var/old_lease_id = record.active_lease_id
 	var/old_rent = record.rent_amount
 	var/old_rent_interval = record.rent_interval_rounds
+	var/old_rent_rounds = record.rent_rounds_elapsed
+	var/old_lease_started = record.lease_started_this_round
 
 	record.holder_id = normalized_holder_id
 	record.holder_name = holder_name
@@ -131,6 +136,8 @@
 	record.delinquent_rounds = 0
 	record.active_lease_id = lease_id
 	record.rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
+	record.rent_rounds_elapsed = 0
+	record.lease_started_this_round = !!lease_id
 	if(lease_id)
 		record.rent_amount = lease_rent
 
@@ -142,6 +149,8 @@
 		record.active_lease_id = old_lease_id
 		record.rent_amount = old_rent
 		record.rent_interval_rounds = old_rent_interval
+		record.rent_rounds_elapsed = old_rent_rounds
+		record.lease_started_this_round = old_lease_started
 
 		return FALSE
 
@@ -191,6 +200,8 @@
 	var/old_lease_id = record.active_lease_id
 	var/old_rent = record.rent_amount
 	var/old_rent_interval = record.rent_interval_rounds
+	var/old_rent_rounds = record.rent_rounds_elapsed
+	var/old_lease_started = record.lease_started_this_round
 
 	record.holder_id = null
 	record.holder_name = null
@@ -198,6 +209,8 @@
 	record.delinquent_rounds = 0
 	record.active_lease_id = null
 	record.rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
+	record.rent_rounds_elapsed = 0
+	record.lease_started_this_round = FALSE
 	if(old_lease_id)
 		var/list/definition = property_definitions[property_id]
 		if(definition)
@@ -211,6 +224,8 @@
 		record.active_lease_id = old_lease_id
 		record.rent_amount = old_rent
 		record.rent_interval_rounds = old_rent_interval
+		record.rent_rounds_elapsed = old_rent_rounds
+		record.lease_started_this_round = old_lease_started
 
 		return FALSE
 
@@ -397,6 +412,8 @@
 		record.rent_interval_rounds = 1
 	if(data["rent_interval_rounds"] in list(1, EXP_HOUSING_RENT_INTERVAL_ROUNDS))
 		record.rent_interval_rounds = data["rent_interval_rounds"]
+	if(record.active_lease_id && isnum(data["rent_rounds_elapsed"]))
+		record.rent_rounds_elapsed = max(0, floor(data["rent_rounds_elapsed"]))
 
 	if(istext(data["lock_id"]) && length(data["lock_id"]))
 		record.lock_id = data["lock_id"]

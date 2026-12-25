@@ -34,7 +34,7 @@
 			if(length(arguments))
 				popup.invalid_syntax(command)
 				return TRUE
-		if("VIEW", "KEY")
+		if("VIEW", "KEY", "RENT")
 			if(length(arguments) != 1)
 				popup.invalid_syntax("[command] <property_id>")
 				return TRUE
@@ -43,7 +43,7 @@
 
 	switch(command)
 		if("HELP")
-			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nFORMS\nPRINT <form>\nARCHIVE \[page\]\nFILES <property_id> \[page\]\nRECORD <document_id>\nCOPY <document_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
+			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nRENT <property_id>\nFORMS\nPRINT <form>\nARCHIVE \[page\]\nFILES <property_id> \[page\]\nRECORD <document_id>\nCOPY <document_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
 		if("LIST")
 			var/list/properties = SShousing.get_property_management_data(popup.user)
 			if(!length(properties))
@@ -64,7 +64,11 @@
 				popup.add_history("PROPERTY NOT FOUND.")
 			else
 				var/holder = record.tenure_type == EXP_PROPERTY_TENURE_VACANT || !record.holder_name ? "NONE" : record.holder_name
-				var/output = "PROPERTY RECORD\n\nID .............. [record.property_id]\nTYPE ............ [record.property_type]\nSTATUS .......... [record.tenure_type]\nHOLDER .......... [holder]\nRENT ............ [record.rent_amount] / [record.rent_interval_rounds] ROUND(S)\nDELINQUENCY ..... [record.delinquent_rounds] / [record.max_delinquent_rounds]"
+				var/list/rent = SShousing.get_property_rent_status(record)
+				var/delinquency = rent ? rent["delinquent_rounds"] : record.delinquent_rounds
+				var/output = "PROPERTY RECORD\n\nID .............. [record.property_id]\nTYPE ............ [record.property_type]\nSTATUS .......... [record.tenure_type]\nHOLDER .......... [holder]\nRENT ............ [record.rent_amount] / [record.rent_interval_rounds] ROUND(S)\nDELINQUENCY ..... [delinquency] / [record.max_delinquent_rounds]"
+				if(rent && SShousing.can_pay_property_rent(record, popup.user))
+					output += "\nRENT DUE ........ [rent["due"]]m\nPREPAID ......... [rent["credit"]]m"
 				if(experimental_housing_document_official(popup.user))
 					if(record.active_lease_id)
 						output += "\nACTIVE LEASE .... [record.active_lease_id]"
@@ -72,6 +76,20 @@
 					if(leave)
 						output += "\nLEAVE ........... [leave["id"]] UNTIL [time2text(leave["expires_at"], "YYYY-MM-DD hh:mm")]"
 				popup.add_history(output)
+		if("RENT")
+			var/datum/experimental_property_record/property = SShousing.get_property_record(arguments[1])
+			if(!SShousing.can_pay_property_rent(property, popup.user))
+				popup.add_history("RENT RECORD NOT AVAILABLE.")
+				return TRUE
+			var/list/rent = SShousing.get_property_rent_status(property)
+			if(!rent)
+				popup.add_history("THE RENT LEDGER IS UNAVAILABLE.")
+				return TRUE
+			var/output = "RENT RECORD [property.property_id] ([property.active_lease_id])\n\nRENT ............ [property.rent_amount]m PER [property.rent_interval_rounds] ROUND(S)\nPAID TOTAL ...... [rent["paid"]]m\nARREARS ......... [rent["due"]]m\nPREPAID ......... [rent["credit"]]m\nNEXT RENT IN .... [rent["next_in"]] ROUND(S)\nMAY PAY ......... [rent["payable"]]m"
+			if(SShousing.is_property_on_leave(property.property_id))
+				output += "\nRENT CLOCK PAUSED: APPROVED LEAVE."
+			output += "\n\nUSE COINS ON THIS REGISTRY TO PAY RENT."
+			popup.add_history(output)
 		if("KEY")
 			if(SShousing.issue_property_key(arguments[1], popup.user))
 				popup.add_history("KEY ISSUED.")
@@ -81,6 +99,9 @@
 
 
 /obj/structure/roguemachine/experimental_housing/attackby(obj/item/I, mob/living/user, params)
+	if(istype(I, /obj/item/roguecoin))
+		SShousing.accept_rent_coins(src, I, user)
+		return
 	if(!istype(I, /obj/item/paper/housing_document))
 		return ..()
 	var/obj/item/paper/housing_document/document = I
