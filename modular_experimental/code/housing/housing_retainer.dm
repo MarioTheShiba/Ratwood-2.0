@@ -1,6 +1,32 @@
 // Household retainers. The contract/hiring system will spawn these at a property's post.
 /datum/controller/subsystem/housing
 	var/list/retainer_provisions = list()
+	var/list/retainer_dialogue_cache = list()
+
+/datum/controller/subsystem/housing/proc/get_retainer_dialogue(dialogue_file, category)
+	if(!(dialogue_file in retainer_dialogue_cache))
+		var/list/dialogue = list()
+		var/raw_text = file2text(dialogue_file)
+		var/list/decoded = length(raw_text) ? safe_json_decode(raw_text) : null
+		if(islist(decoded))
+			for(var/key in decoded)
+				var/list/entries = decoded[key]
+				if(!islist(entries))
+					continue
+				var/list/lines = list()
+				for(var/line in entries)
+					if(istext(line) && length(trim(line)))
+						lines |= line
+				dialogue[key] = lines
+		else
+			log_world("EXPERIMENTAL HOUSING: Could not load retainer dialogue '[dialogue_file]'.")
+		// Cache failures, too, so a missing file cannot cause disk reads every AI tick.
+		retainer_dialogue_cache[dialogue_file] = dialogue
+	var/list/cached_dialogue = retainer_dialogue_cache[dialogue_file]
+	if(!(category in cached_dialogue))
+		cached_dialogue[category] = list()
+		log_world("EXPERIMENTAL HOUSING: No '[category]' dialogue in '[dialogue_file]'.")
+	return cached_dialogue[category]
 
 /obj/effect/landmark/retainer_provisions
 	name = "retainer provisions"
@@ -31,7 +57,11 @@
 	var/retainer_property_id
 	var/turf/retainer_post
 	var/retainer_holder
+	// ckey -> character name; permission belongs to the introduced character, not their account alone.
 	var/list/retainer_guests = list()
+	var/retainer_name
+	var/next_retainer_order = 0
+	var/next_retainer_reply = 0
 	var/retainer_watch_entry = FALSE
 	var/mob/living/carbon/human/retainer_warned
 	var/retainer_warned_at = 0
@@ -44,23 +74,13 @@
 	var/next_retainer_banter = 0
 	var/next_retainer_path = 0
 	var/next_retainer_attack = 0
-	var/retainer_last_banter
+	var/retainer_dialogue_file = "strings/rt/retainers/watchman.json"
+	var/list/retainer_last_lines = list()
 	var/retainer_ready = FALSE
 	var/atom/retainer_errand
 	var/mob/living/carbon/human/retainer_feeder
 	var/retainer_errand_until = 0
 
-	var/list/retainer_idle_lines = list(
-		"Quiet enough today.",
-		"Hope the hearth's still warm.",
-		"Another day, another watch.",
-		"Could do with a bit of sunshine.",
-		"Better a dull watch than a bloody one.",
-		"These boots have seen better days.",
-		"Wonder what's cooking down at the tavern.",
-		"Nothing to report.",
-		"Keep your purse close about here."
-	)
 
 /mob/living/carbon/human/species/human/northern/household_guard/Initialize(mapload)
 	. = ..()
@@ -72,6 +92,12 @@
 /mob/living/carbon/human/species/human/northern/household_guard/after_creation()
 	..()
 	job = "Household Watchman"
+	if(!retainer_name && (!real_name || (lowertext(real_name) in list("unknown", "human", "humen", "household watchman", "household guard", "watchman"))))
+		retainer_name = dna.species.random_name(gender, TRUE)
+	if(retainer_name)
+		real_name = retainer_name
+		name = retainer_name
+		dna.real_name = retainer_name
 	ADD_TRAIT(src, TRAIT_MEDIUMARMOR, TRAIT_GENERIC)
 	retainer_ready = TRUE
 	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
@@ -167,7 +193,7 @@
 		else if(world.time >= retainer_warned_at + 15 SECONDS)
 			var/mob/living/carbon/human/intruder = retainer_warned
 			retainer_warned = null
-			say("I told you to leave!")
+			retainer_answer("trespass_escalate")
 			retaliate(intruder)
 			return TRUE
 		else
@@ -175,65 +201,226 @@
 	for(var/mob/living/carbon/human/H in view(6, src))
 		if(!retainer_is_intruder(H))
 			continue
+		face_atom(H)
+		if(!retainer_answer("trespass_warn"))
+			break
 		retainer_warned = H
 		retainer_warned_at = world.time
-		face_atom(H)
-		say(pick("Private grounds. Off with you.", "Hold there. You have no leave to be here.", "You aren't expected. Best be on your way."))
-		next_retainer_banter = world.time + 60 SECONDS
 		break
 	return FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_is_intruder(mob/living/carbon/human/H)
 	if(!retainer_valid_target(H) || !H.ckey || H.alpha == 0)
 		return FALSE
-	return H.ckey != retainer_holder && !(H.ckey in retainer_guests)
+	return H.ckey != retainer_holder && !retainer_guest_allowed(H)
 
-/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_owned_by(mob/user)
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_guest_allowed(mob/living/carbon/human/H)
+	var/guest_name = retainer_guests[H.ckey]
+	return guest_name && lowertext(guest_name) == lowertext(H.real_name)
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_speaker_nearby(mob/living/carbon/human/H)
+	return H && !QDELETED(H) && H.client && H.z == z && get_dist(src, H) <= 5 && H.stat == CONSCIOUS && !H.incapacitated() && stat == CONSCIOUS && !IsDeadOrIncap() && can_hear() && !client && retainer_ready && mode != NPC_AI_OFF
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_owned_by(mob/living/carbon/human/H)
 	retainer_sync_holder()
-	return user?.ckey && user.ckey == retainer_holder && Adjacent(user) && !user.incapacitated() && stat == CONSCIOUS && !client && retainer_ready
+	return retainer_speaker_nearby(H) && H.ckey && H.ckey == retainer_holder
 
-/mob/living/carbon/human/species/human/northern/household_guard/verb/retainer_orders()
-	set name = "Give watchman orders"
-	set category = "Object"
-	set src in oview(1)
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_normalize(message)
+	if(!istext(message))
+		return ""
+	var/static/regex/tags = regex(@"<[^>]+>", "g")
+	var/static/regex/punctuation = regex(@"[,.!?:]+", "g")
+	var/static/regex/spaces = regex(@"\s+", "g")
+	message = lowertext(strip_html_simple(replacetext(message, tags, "")))
+	message = replacetext(message, "’", "'")
+	message = replacetext(message, punctuation, " ")
+	return trim(replacetext(message, spaces, " "))
 
-	var/mob/living/carbon/human/owner = usr
-	if(!istype(owner) || !retainer_owned_by(owner))
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_first_name(full_name)
+	var/list/words = splittext(retainer_normalize(full_name), " ")
+	return length(words) ? words[1] : ""
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_addressed(message)
+	var/normalized = retainer_normalize(message)
+	var/full_name = retainer_normalize(real_name)
+	var/short_name = retainer_first_name(real_name)
+	if(!length(full_name))
+		return null
+	// Full name first, so a surname is not mistaken for part of the order.
+	for(var/call_name in list(full_name, short_name))
+		if(!length(call_name))
+			continue
+		if(normalized == call_name)
+			return ""
+		if(copytext(normalized, 1, length(call_name) + 2) == "[call_name] ")
+			return trim(copytext(normalized, length(call_name) + 2))
+	return null
+
+/mob/living/carbon/human/species/human/northern/household_guard/Hear(message, atom/movable/speaker, datum/language/message_language, raw_message, radio_freq, list/spans, message_mode, original_message)
+	. = ..()
+	if(speaker == src || radio_freq || (message_mode && message_mode != MODE_WHISPER))
 		return
-	var/order = input(owner, "What should the watchman do?", "Watchman's orders") as null|anything in list("Watch for intruders", "Stand down", "Allow a guest", "Forget guests")
-	if(!order || !retainer_owned_by(owner))
+	var/mob/living/carbon/human/H = speaker
+	if(!istype(H) || !retainer_speaker_nearby(H))
 		return
-	switch(order)
-		if("Watch for intruders")
-			retainer_watch_entry = TRUE
-			say("Aye. Nobody gets in without your leave.")
-		if("Stand down")
-			retainer_watch_entry = FALSE
-			retainer_warned = null
-			if(mode == NPC_AI_HUNT)
-				back_to_idle()
-			say("As you wish.")
-		if("Allow a guest")
-			var/list/guests = list()
-			for(var/mob/living/carbon/human/H in view(5, owner))
-				if(H.ckey && H.ckey != retainer_holder && H.stat == CONSCIOUS)
-					guests += H
-			if(!length(guests))
-				to_chat(owner, span_notice("There's nobody nearby to introduce."))
-				return
-			var/mob/living/carbon/human/guest = input(owner, "Introduce whom?", "Watchman's orders") as null|anything in guests
-			if(!guest?.ckey || !retainer_owned_by(owner) || !(guest in view(5, owner)))
-				return
-			retainer_guests |= guest.ckey
-			if(retainer_warned == guest)
-				retainer_warned = null
-			if(target == guest)
-				back_to_idle()
-			say("I'll remember your face, [guest.real_name].")
-		if("Forget guests")
-			retainer_guests.Cut()
-			retainer_warned = null
-			say("Understood. No visitors.")
+	if(message_mode == MODE_WHISPER && get_dist(src, H) > 1)
+		return
+	if(message_language && !(has_language(message_language) || check_language_hear(message_language)))
+		return
+	// Parse what was actually heard, not the pre-treatment message (slurring, unintelligible speech, etc).
+	var/command = retainer_addressed(raw_message)
+	if(isnull(command))
+		return
+	if(retainer_owned_by(H))
+		if(world.time < next_retainer_order)
+			return
+		next_retainer_order = world.time + 1 SECONDS
+	else
+		if(world.time < next_retainer_reply)
+			return
+		next_retainer_reply = world.time + 5 SECONDS
+	// Let the original say finish reaching listeners before we reply.
+	addtimer(CALLBACK(src, PROC_REF(retainer_handle_speech), H, command), 3)
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_answer(category, subject = null)
+	var/list/lines = SShousing.get_retainer_dialogue(retainer_dialogue_file, category)
+	if(!length(lines))
+		return FALSE
+	var/list/choices = lines.Copy()
+	if(length(choices) > 1)
+		choices -= retainer_last_lines[category]
+	var/line = pick(choices)
+	retainer_last_lines[category] = line
+	if(istext(subject))
+		line = replacetext(line, "%name%", subject)
+		line = replacetext(line, "%guests%", subject)
+	next_retainer_banter = world.time + rand(55 SECONDS, 110 SECONDS)
+	say(line)
+	return TRUE
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_handle_speech(mob/living/carbon/human/H, command)
+	if(!retainer_speaker_nearby(H))
+		return
+	var/static/regex/polite_start = regex(@"^(?:(?:can|could|would|will) you(?: please)? |please )", "i")
+	var/static/regex/polite_end = regex(@"(?: please| for me| if you please)$", "i")
+	command = trim(replacetext(replacetext(command, polite_start, ""), polite_end, ""))
+	if(command in list("", "hello", "hey", "hail", "good day", "good evening", "morning"))
+		retainer_answer("greeting")
+		return
+	if(command in list("how are you", "how do you fare", "how are you doing", "how are you feeling", "do you need anything", "need anything", "what do you need", "how's the watch", "are you hungry", "are you thirsty", "are you tired"))
+		if(hydration <= HYDRATION_LEVEL_THIRSTY)
+			retainer_answer("status_thirsty")
+		else if(nutrition <= NUTRITION_LEVEL_HUNGRY)
+			retainer_answer("status_hungry")
+		else if(retainer_fatigue >= 60)
+			retainer_answer("status_tired")
+		else
+			retainer_answer("status_well")
+		return
+
+	if(command in list("can i come in", "can i enter", "may i come in", "may i enter", "let me in", "am i allowed in", "may i pass", "can i pass"))
+		if(retainer_owned_by(H) || retainer_guest_allowed(H) || !retainer_watch_entry)
+			retainer_answer("entry_allowed")
+		else
+			retainer_answer("entry_denied")
+		return
+
+	var/static/regex/allow_guest = regex(@"^(?:allow|let|admit|permit|welcome) (.+?)(?: (?:in|inside|through|to enter|to come in|into the house))?$", "i")
+	var/static/regex/revoke_guest = regex(@"^(?:bar|ban|deny|forget|remove|revoke access for|(?:do not|don't|never) (?:allow|let|admit|permit)) (.+?)(?: (?:in|inside|through|to enter|from the guest list))?$", "i")
+	var/is_watch_order = (command in list("watch for intruders", "watch the door", "watch the house", "guard the house", "guard the door", "guard the property", "keep watch", "keep strangers out", "do not let strangers in", "don't let strangers in", "do not let anyone else in", "don't let anyone else in"))
+	var/is_stand_down = (command in list("stand down", "at ease", "stop guarding", "stop watching the door", "let everyone in", "allow everyone in", "stop attacking", "leave them alone"))
+	var/is_forget_all = (command in list("forget guests", "forget all guests", "clear the guest list", "no more guests", "revoke all guests"))
+	var/is_guest_list = (command in list("who is allowed in", "who's allowed in", "who can enter", "who are the guests", "who can come in"))
+	var/guest_to_forget
+	var/guest_to_allow
+	if(!is_watch_order && !is_stand_down && !is_forget_all && !is_guest_list)
+		if(revoke_guest.Find(command))
+			guest_to_forget = trim(revoke_guest.group[1])
+		else if(allow_guest.Find(command))
+			guest_to_allow = trim(allow_guest.group[1])
+		else
+			// Don't answer every conversation which happens to start with our name.
+			return
+
+	if(!retainer_owned_by(H))
+		retainer_answer("not_owner")
+		return
+
+	if(is_watch_order)
+		retainer_watch_entry = TRUE
+		retainer_answer("watch_order")
+	else if(is_stand_down)
+		retainer_watch_entry = FALSE
+		retainer_warned = null
+		if(mode == NPC_AI_HUNT)
+			back_to_idle()
+		retainer_answer("stand_down")
+	else if(is_forget_all)
+		retainer_guests.Cut()
+		retainer_warned = null
+		retainer_answer("forget_guests")
+	else if(is_guest_list)
+		var/list/names = list()
+		for(var/guest_key in retainer_guests)
+			names += retainer_guests[guest_key]
+		if(length(names))
+			retainer_answer("guest_list", english_list(names))
+		else
+			retainer_answer("guest_list_empty")
+	else if(guest_to_forget)
+		retainer_revoke_guest(guest_to_forget)
+	else if(guest_to_allow)
+		retainer_allow_guest(guest_to_allow)
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_allow_guest(guest_name)
+	var/list/matches = list()
+	// An owner can authorize a currently living character by their exact full name before they arrive.
+	for(var/mob/living/carbon/human/H in GLOB.player_list)
+		if(!H.ckey || H.ckey == retainer_holder || H.stat == DEAD)
+			continue
+		if(retainer_normalize(H.real_name) == guest_name)
+			matches += H
+	// Given names alone are only enough when an unambiguous guest is present for an introduction.
+	for(var/mob/living/carbon/human/H in view(6, src))
+		if(!H.ckey || H.ckey == retainer_holder || H.stat == DEAD || H.alpha == 0)
+			continue
+		if(retainer_first_name(H.real_name) == guest_name)
+			matches |= H
+	if(length(matches) > 1)
+		retainer_answer("guest_ambiguous")
+		return
+	if(!length(matches))
+		retainer_answer("guest_unknown")
+		return
+	var/mob/living/carbon/human/guest = matches[1]
+	retainer_guests[guest.ckey] = guest.real_name
+	if(retainer_warned == guest)
+		retainer_warned = null
+	if(target == guest)
+		back_to_idle()
+	retainer_answer("guest_allowed", guest.real_name)
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_revoke_guest(guest_name)
+	var/list/matches = list()
+	var/list/first_name_matches = list()
+	for(var/guest_key in retainer_guests)
+		var/registered_name = retainer_guests[guest_key]
+		if(retainer_normalize(registered_name) == guest_name)
+			matches += guest_key
+		else if(retainer_first_name(registered_name) == guest_name)
+			first_name_matches += guest_key
+	if(!length(matches))
+		matches = first_name_matches
+	if(length(matches) > 1)
+		retainer_answer("guest_ambiguous")
+		return
+	if(!length(matches))
+		retainer_answer("guest_not_listed")
+		return
+	var/guest_key = matches[1]
+	var/registered_name = retainer_guests[guest_key]
+	retainer_guests -= guest_key
+	retainer_answer("guest_revoked", registered_name)
 
 /mob/living/carbon/human/species/human/northern/household_guard/start_pathing_to(new_target)
 	if(world.time < next_retainer_path || !retainer_contains(get_turf(new_target)))
@@ -426,17 +613,14 @@
 			break
 	if(!has_listener)
 		return
-	var/list/lines = retainer_idle_lines.Copy()
 	if(hydration <= HYDRATION_LEVEL_THIRSTY)
-		lines = list("My throat's like sand.", "Could I trouble you for a drink?", "Any water left?")
+		retainer_answer("idle_thirsty")
 	else if(nutrition <= NUTRITION_LEVEL_HUNGRY)
-		lines = list("A bit of bread wouldn't go amiss.", "Haven't had much to eat today.", "Is there anything to eat?")
+		retainer_answer("idle_hungry")
 	else if(retainer_fatigue >= 60)
-		lines = list("My feet are killing me.", "Could do with a bed, if there's one spare.", "Even a watchman needs some shut-eye.")
-	if(length(lines) > 1)
-		lines -= retainer_last_banter
-	retainer_last_banter = pick(lines)
-	say(retainer_last_banter)
+		retainer_answer("idle_tired")
+	else
+		retainer_answer("idle")
 
 /mob/living/carbon/human/species/human/northern/household_guard/npc_idle()
 	cmode = FALSE
