@@ -1,0 +1,149 @@
+{
+	"idle": [
+		"Quiet enough today.",
+		"Hope the hearth's still warm.",
+		"Another day, another watch.",
+		"Could do with a bit of sunshine.",
+		"Better a dull watch than a bloody one.",
+		"These boots have seen better days.",
+		"Wonder what's cooking down at the tavern.",
+		"Nothing to report.",
+		"Keep your purse close about here.",
+		"A fine day to be anywhere but out in the rain.",
+		"I'd best sharpen this blade when the watch is over.",
+		"Thought I heard something. Must have been a rat."
+	],
+	"idle_hungry": [
+		"A bit of bread wouldn't go amiss.",
+		"Haven't had much to eat today.",
+		"Is there anything to eat?",
+		"My belly's been grumbling all morning.",
+		"I'd settle for some stew."
+	],
+	"idle_thirsty": [
+		"My throat's like sand.",
+		"Could I trouble you for a drink?",
+		"Any water left?",
+		"I'll need a fresh skin of water soon.",
+		"All this standing about's made me thirsty."
+	],
+	"idle_tired": [
+		"My feet are killing me.",
+		"Could do with a bed, if there's one spare.",
+		"Even a watchman needs some shut-eye.",
+		"I've been on my feet a fair while.",
+		"Wake me if there's trouble, once I've found a bed."
+	],
+	"greeting": [
+		"Aye?",
+		"Good day.",
+		"Need something?",
+		"What is it?",
+		"At your service."
+	],
+	"status_well": [
+		"Well enough, thank you.",
+		"All's quiet.",
+		"Fit for another watch.",
+		"Can't complain.",
+		"Nothing a little sunshine wouldn't fix."
+	],
+	"status_hungry": [
+		"Aye, could do with something to eat.",
+		"I'm hungry. Bread will do, if you've any.",
+		"A hot meal would put me right."
+	],
+	"status_thirsty": [
+		"A drink would be welcome.",
+		"I'm parched. Water, if you've got some.",
+		"Could use a fresh waterskin."
+	],
+	"status_tired": [
+		"I'm about ready for some shut-eye. Is there a bed spare?",
+		"Running a bit short on sleep.",
+		"My legs could use a rest."
+	],
+	"watch_order": [
+		"Aye. No strangers without your leave.",
+		"I'll keep an eye on the door.",
+		"Understood. Nobody gets past me uninvited.",
+		"You have my word."
+	],
+	"stand_down": [
+		"As you wish.",
+		"Aye, standing down.",
+		"Very well. I'll leave them be.",
+		"Understood. No trouble."
+	],
+	"not_owner": [
+		"Those orders have to come from the householder.",
+		"You'll have to speak to my employer.",
+		"I'm not in your service.",
+		"That isn't for me to decide at your bidding."
+	],
+	"guest_allowed": [
+		"Aye. I'll let %name% through.",
+		"Very well. %name% is welcome.",
+		"Understood. I'll remember %name%.",
+		"If %name% comes by, I'll let them pass."
+	],
+	"guest_revoked": [
+		"Understood. %name% no longer has your leave to enter.",
+		"I'll turn %name% away from now on.",
+		"Aye. %name% isn't to come inside."
+	],
+	"guest_ambiguous": [
+		"Which one? I need their full name.",
+		"Beg pardon, which one do you mean?",
+		"There is more than one by that name. Be a little more specific."
+	],
+	"guest_unknown": [
+		"Who do you mean? Give me their full name, or bring them here.",
+		"I don't know who that is. Introduce us when they come by.",
+		"Haven't got a face to put to that name. Who do you mean?"
+	],
+	"guest_not_listed": [
+		"I've no guest by that name on my orders.",
+		"That name isn't on my list.",
+		"I've not been told to admit anyone by that name."
+	],
+	"forget_guests": [
+		"Understood. No visitors.",
+		"Aye. I'll need your leave for any new visitors.",
+		"Nobody on the guest list, then."
+	],
+	"guest_list": [
+		"I've your leave to admit %guests%.",
+		"The guests you've told me about are %guests%.",
+		"%guests% may come and go."
+	],
+	"guest_list_empty": [
+		"Nobody but yourself, as things stand.",
+		"You've given me no names yet.",
+		"No guests on my orders."
+	],
+	"entry_allowed": [
+		"Aye, go on in.",
+		"You're free to enter.",
+		"Go ahead.",
+		"You're expected. In you go."
+	],
+	"entry_denied": [
+		"I'll need the householder's leave first.",
+		"Ask the householder. I can't let you in on my own word.",
+		"Private grounds. You'll have to wait for permission."
+	],
+	"trespass_warn": [
+		"Private grounds. Off with you.",
+		"Hold there. You have no leave to be here.",
+		"You aren't expected. Best be on your way.",
+		"Back outside, please.",
+		"That's far enough. You need the householder's permission."
+	],
+	"trespass_escalate": [
+		"I told you to leave!",
+		"Out! Last warning!",
+		"You've had your chance.",
+		"Off the grounds!"
+	]
+}
