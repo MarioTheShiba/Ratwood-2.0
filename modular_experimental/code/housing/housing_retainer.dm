@@ -2,6 +2,7 @@
 /datum/controller/subsystem/housing
 	var/list/retainer_provisions = list()
 	var/list/retainer_dialogue_cache = list()
+	var/list/retainer_command_aliases
 
 /datum/controller/subsystem/housing/proc/get_retainer_dialogue(dialogue_file, category)
 	if(!(dialogue_file in retainer_dialogue_cache))
@@ -27,6 +28,45 @@
 		cached_dialogue[category] = list()
 		log_world("EXPERIMENTAL HOUSING: No '[category]' dialogue in '[dialogue_file]'.")
 	return cached_dialogue[category]
+
+// Spoken equivalents are shared by all retainers, regardless of their individual dialogue.
+/datum/controller/subsystem/housing/proc/get_retainer_command_category(command)
+	if(isnull(retainer_command_aliases))
+		retainer_command_aliases = list()
+		var/raw = file2text("strings/rt/retainers/commands.json")
+		var/list/decoded = length(raw) ? safe_json_decode(raw) : null
+		if(!islist(decoded))
+			log_world("EXPERIMENTAL HOUSING: Could not load retainer command aliases.")
+		else
+			for(var/category in decoded)
+				var/list/aliases = decoded[category]
+				if(!islist(aliases))
+					continue
+				for(var/alias in aliases)
+					var/phrase = experimental_retainer_normalize(alias)
+					if(!length(phrase))
+						continue
+					if(retainer_command_aliases[phrase] && retainer_command_aliases[phrase] != category)
+						log_world("EXPERIMENTAL HOUSING: Retainer phrase '[phrase]' belongs to two command categories.")
+						continue
+					retainer_command_aliases[phrase] = category
+	return retainer_command_aliases[experimental_retainer_normalize(command)]
+
+/proc/experimental_retainer_normalize(message)
+	if(!istext(message))
+		return ""
+	var/static/regex/tags = regex(@"<[^>]+>", "g")
+	var/static/regex/punctuation = regex(@"[,.;!?:]+", "g")
+	var/static/regex/spaces = regex(@"\s+", "g")
+	message = strip_html_simple(replacetext(message, tags, ""))
+	message = replacetext(message, "’", "'")
+	message = replacetext(message, "&#39;", "'")
+	message = replacetext(message, "&#x27;", "'")
+	message = replacetext(message, "&apos;", "'")
+	message = replacetext(message, "&rsquo;", "'")
+	message = replacetext(message, "&nbsp;", " ")
+	message = replacetext(message, punctuation, " ")
+	return lowertext(trim(replacetext(message, spaces, " ")))
 
 /obj/effect/landmark/retainer_provisions
 	name = "retainer provisions"
@@ -263,7 +303,7 @@
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_guest_allowed(mob/living/carbon/human/H)
 	var/guest_name = retainer_guests[H.ckey]
-	return guest_name && lowertext(guest_name) == lowertext(H.real_name)
+	return guest_name && cmptext(guest_name, H.real_name)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_speaker_nearby(mob/living/carbon/human/H)
 	return H && !QDELETED(H) && H.client && H.z == z && get_dist(src, H) <= 5 && H.stat == CONSCIOUS && !H.incapacitated() && stat == CONSCIOUS && !IsDeadOrIncap() && can_hear() && !client && retainer_ready && mode != NPC_AI_OFF
@@ -273,15 +313,7 @@
 	return retainer_speaker_nearby(H) && H.ckey && H.ckey == retainer_holder
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_normalize(message)
-	if(!istext(message))
-		return ""
-	var/static/regex/tags = regex(@"<[^>]+>", "g")
-	var/static/regex/punctuation = regex(@"[,.!?:]+", "g")
-	var/static/regex/spaces = regex(@"\s+", "g")
-	message = lowertext(strip_html_simple(replacetext(message, tags, "")))
-	message = replacetext(message, "’", "'")
-	message = replacetext(message, punctuation, " ")
-	return trim(replacetext(message, spaces, " "))
+	return experimental_retainer_normalize(message)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_first_name(full_name)
 	var/list/words = splittext(retainer_normalize(full_name), " ")
@@ -293,14 +325,20 @@
 	var/short_name = retainer_first_name(real_name)
 	if(!length(full_name))
 		return null
-	// Full name first, so a surname is not mistaken for part of the order.
+	var/static/regex/hail = regex(@"^(?:hey|hi|hello|hail|oi|good day|good morning|greetings) ", "i")
+	var/without_hail = replacetext(normalized, hail, "")
+	// Full name first, allowing "Gonzalo, hello", "hey Gonzalo" and "how are you, Gonzalo".
 	for(var/call_name in list(full_name, short_name))
 		if(!length(call_name))
 			continue
-		if(normalized == call_name)
-			return ""
-		if(copytext(normalized, 1, length(call_name) + 2) == "[call_name] ")
-			return trim(copytext(normalized, length(call_name) + 2))
+		for(var/phrase in list(normalized, without_hail))
+			if(cmptext(phrase, call_name))
+				return ""
+			if(cmptext(copytext(phrase, 1, length(call_name) + 2), "[call_name] "))
+				return trim(copytext(phrase, length(call_name) + 2))
+		var/name_start = length(normalized) - length(call_name)
+		if(name_start > 1 && cmptext(copytext(normalized, name_start), " [call_name]"))
+			return trim(copytext(normalized, 1, name_start))
 	return null
 
 /mob/living/carbon/human/species/human/northern/household_guard/Hear(message, atom/movable/speaker, datum/language/message_language, raw_message, radio_freq, list/spans, message_mode, original_message)
@@ -318,14 +356,7 @@
 	var/command = retainer_addressed(raw_message)
 	if(isnull(command))
 		return
-	if(retainer_owned_by(H))
-		if(world.time < next_retainer_order)
-			return
-		next_retainer_order = world.time + 1 SECONDS
-	else
-		if(world.time < next_retainer_reply)
-			return
-		next_retainer_reply = world.time + 5 SECONDS
+	// Only recognized commands consume a cooldown, and greetings don't delay an owner's orders.
 	// Let the original say finish reaching listeners before we reply.
 	addtimer(CALLBACK(src, PROC_REF(retainer_handle_speech), H, command), 3)
 
@@ -346,78 +377,102 @@
 	return TRUE
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_handle_speech(mob/living/carbon/human/H, command)
-	if(!retainer_speaker_nearby(H))
+	if(!SShousing || !retainer_speaker_nearby(H))
 		return
 	var/static/regex/polite_start = regex(@"^(?:(?:can|could|would|will) you(?: please)? |please )", "i")
 	var/static/regex/polite_end = regex(@"(?: please| for me| if you please)$", "i")
-	command = trim(replacetext(replacetext(command, polite_start, ""), polite_end, ""))
-	if(command in list("", "hello", "hey", "hail", "good day", "good evening", "morning"))
-		retainer_answer("greeting")
-		return
-	if(command in list("how are you", "how do you fare", "how are you doing", "how are you feeling", "do you need anything", "need anything", "what do you need", "how's the watch", "are you hungry", "are you thirsty", "are you tired"))
-		if(hydration <= HYDRATION_LEVEL_THIRSTY)
-			retainer_answer("status_thirsty")
-		else if(nutrition <= NUTRITION_LEVEL_HUNGRY)
-			retainer_answer("status_hungry")
-		else if(retainer_fatigue >= 60)
-			retainer_answer("status_tired")
-		else
-			retainer_answer("status_well")
-		return
-
-	if(command in list("can i come in", "can i enter", "may i come in", "may i enter", "let me in", "am i allowed in", "may i pass", "can i pass"))
-		if(retainer_owned_by(H) || retainer_guest_allowed(H) || !retainer_watch_entry)
-			retainer_answer("entry_allowed")
-		else
-			retainer_answer("entry_denied")
-		return
-
-	var/static/regex/allow_guest = regex(@"^(?:allow|let|admit|permit|welcome) (.+?)(?: (?:in|inside|through|to enter|to come in|into the house))?$", "i")
-	var/static/regex/revoke_guest = regex(@"^(?:bar|ban|deny|forget|remove|revoke access for|(?:do not|don't|never) (?:allow|let|admit|permit)) (.+?)(?: (?:in|inside|through|to enter|from the guest list))?$", "i")
-	var/is_watch_order = (command in list("watch for intruders", "watch the door", "watch the house", "guard the house", "guard the door", "guard the property", "keep watch", "keep strangers out", "do not let strangers in", "don't let strangers in", "do not let anyone else in", "don't let anyone else in"))
-	var/is_stand_down = (command in list("stand down", "at ease", "stop guarding", "stop watching the door", "let everyone in", "allow everyone in", "stop attacking", "leave them alone"))
-	var/is_forget_all = (command in list("forget guests", "forget all guests", "clear the guest list", "no more guests", "revoke all guests"))
-	var/is_guest_list = (command in list("who is allowed in", "who's allowed in", "who can enter", "who are the guests", "who can come in"))
-	var/guest_to_forget
-	var/guest_to_allow
-	if(!is_watch_order && !is_stand_down && !is_forget_all && !is_guest_list)
+	command = retainer_normalize(replacetext(replacetext(command, polite_start, ""), polite_end, ""))
+	var/category = length(command) ? SShousing.get_retainer_command_category(command) : "greeting"
+	var/guest_name
+	if(!category)
+		// Orders with a character's name need an anchored pattern instead of a fixed phrase.
+		var/static/regex/revoke_guest = regex(@"^(?:bar|ban|deny|forget|remove|revoke access for|stop letting|(?:do not|don't|dont|never|not) (?:allow|let|admit|permit|welcome)) (.+?)(?: (?:in|inside|through|out|away|to enter|from the guest list))?(?: (?:anymore|any more|from now on))?$", "i")
+		var/static/regex/revoke_out = regex(@"^(?:keep|turn|send) (.+?) (?:out|away)(?: (?:anymore|any more|from now on))?$", "i")
+		var/static/regex/allow_guest = regex(@"^(?:allow|let|admit|permit|welcome|grant entry to|give access to) (.+?)(?: (?:in|inside|through|pass|enter|come in|to enter|to come in|into the house|into the property))?$", "i")
+		var/static/regex/add_guest = regex(@"^add (.+?) to (?:the )?guest list$", "i")
+		var/static/regex/welcome_guest = regex(@"^(.+?) (?:is welcome|is allowed in|may enter|can come in)$", "i")
 		if(revoke_guest.Find(command))
-			guest_to_forget = trim(revoke_guest.group[1])
+			category = "revoke_guest"
+			guest_name = trim(revoke_guest.group[1])
+		else if(revoke_out.Find(command))
+			category = "revoke_guest"
+			guest_name = trim(revoke_out.group[1])
 		else if(allow_guest.Find(command))
-			guest_to_allow = trim(allow_guest.group[1])
+			category = "allow_guest"
+			guest_name = trim(allow_guest.group[1])
+		else if(add_guest.Find(command))
+			category = "allow_guest"
+			guest_name = trim(add_guest.group[1])
+		else if(welcome_guest.Find(command))
+			category = "allow_guest"
+			guest_name = trim(welcome_guest.group[1])
 		else
-			// Don't answer every conversation which happens to start with our name.
 			return
 
-	if(!retainer_owned_by(H))
+	var/is_owner = retainer_owned_by(H)
+	var/is_public = (category in list("greeting", "status", "entry_request"))
+	if(is_public || !is_owner)
+		if(world.time < next_retainer_reply)
+			return
+		next_retainer_reply = world.time + 2 SECONDS
+	else
+		if(world.time < next_retainer_order)
+			return
+		next_retainer_order = world.time + 1 SECONDS
+
+	switch(category)
+		if("greeting")
+			retainer_answer("greeting")
+			return
+		if("status")
+			if(hydration <= HYDRATION_LEVEL_THIRSTY)
+				retainer_answer("status_thirsty")
+			else if(nutrition <= NUTRITION_LEVEL_HUNGRY)
+				retainer_answer("status_hungry")
+			else if(retainer_fatigue >= 60)
+				retainer_answer("status_tired")
+			else
+				retainer_answer("status_well")
+			return
+		if("entry_request")
+			if(is_owner || retainer_guest_allowed(H) || !retainer_watch_entry)
+				retainer_answer("entry_allowed")
+			else
+				retainer_answer("entry_denied")
+			return
+
+	if(!is_owner)
 		retainer_answer("not_owner")
 		return
 
-	if(is_watch_order)
-		retainer_watch_entry = TRUE
-		retainer_answer("watch_order")
-	else if(is_stand_down)
-		retainer_watch_entry = FALSE
-		retainer_warned = null
-		if(mode == NPC_AI_HUNT)
-			back_to_idle()
-		retainer_answer("stand_down")
-	else if(is_forget_all)
-		retainer_guests.Cut()
-		retainer_warned = null
-		retainer_answer("forget_guests")
-	else if(is_guest_list)
-		var/list/names = list()
-		for(var/guest_key in retainer_guests)
-			names += retainer_guests[guest_key]
-		if(length(names))
-			retainer_answer("guest_list", english_list(names))
-		else
-			retainer_answer("guest_list_empty")
-	else if(guest_to_forget)
-		retainer_revoke_guest(guest_to_forget)
-	else if(guest_to_allow)
-		retainer_allow_guest(guest_to_allow)
+	switch(category)
+		if("watch_order")
+			retainer_watch_entry = TRUE
+			retainer_answer("watch_order")
+		if("stand_down")
+			retainer_watch_entry = FALSE
+			retainer_warned = null
+			if(mode == NPC_AI_HUNT)
+				back_to_idle()
+			retainer_answer("stand_down")
+		if("forget_guests")
+			retainer_guests.Cut()
+			retainer_warned = null
+			retainer_answer("forget_guests")
+		if("guest_list")
+			var/list/names = list()
+			for(var/guest_key in retainer_guests)
+				names += retainer_guests[guest_key]
+			if(length(names))
+				retainer_answer("guest_list", english_list(names))
+			else
+				retainer_answer("guest_list_empty")
+		if("allow_guest")
+			if(length(guest_name))
+				retainer_allow_guest(guest_name)
+		if("revoke_guest")
+			if(length(guest_name))
+				retainer_revoke_guest(guest_name)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_allow_guest(guest_name)
 	var/list/matches = list()
@@ -425,13 +480,13 @@
 	for(var/mob/living/carbon/human/H in GLOB.player_list)
 		if(!H.ckey || H.ckey == retainer_holder || H.stat == DEAD)
 			continue
-		if(retainer_normalize(H.real_name) == guest_name)
+		if(cmptext(retainer_normalize(H.real_name), guest_name))
 			matches += H
 	// Given names alone are only enough when an unambiguous guest is present for an introduction.
 	for(var/mob/living/carbon/human/H in view(6, src))
 		if(!H.ckey || H.ckey == retainer_holder || H.stat == DEAD || H.alpha == 0)
 			continue
-		if(retainer_first_name(H.real_name) == guest_name)
+		if(cmptext(retainer_first_name(H.real_name), guest_name))
 			matches |= H
 	if(length(matches) > 1)
 		retainer_answer("guest_ambiguous")
@@ -452,9 +507,9 @@
 	var/list/first_name_matches = list()
 	for(var/guest_key in retainer_guests)
 		var/registered_name = retainer_guests[guest_key]
-		if(retainer_normalize(registered_name) == guest_name)
+		if(cmptext(retainer_normalize(registered_name), guest_name))
 			matches += guest_key
-		else if(retainer_first_name(registered_name) == guest_name)
+		else if(cmptext(retainer_first_name(registered_name), guest_name))
 			first_name_matches += guest_key
 	if(!length(matches))
 		matches = first_name_matches
