@@ -1,6 +1,17 @@
 #define EXP_HOUSING_DOCUMENT_DIRECTORY "modular_experimental/data/housing/documents/"
 #define EXP_HOUSING_DOCUMENT_VERSION 1
 
+// Eight in-game weeks pass in one real day. The term starts when the document is filed.
+/proc/experimental_housing_leave_terms()
+	var/static/list/terms = list(
+		"8 weeks" = 1,
+		"24 weeks" = 3,
+		"56 weeks" = 7,
+		"112 weeks" = 14,
+		"240 weeks" = 30
+	)
+	return terms
+
 // Field names are part of the save format. Keep them stable when changing the wording.
 /proc/experimental_housing_document_forms()
 	var/static/list/forms = list(
@@ -17,6 +28,11 @@
 		"lease" = list(
 			"title" = "Lease agreement",
 			"fields" = list("property_id" = "Property", "tenant" = "Tenant", "rent" = "Rent (mammons)", "interval" = "Payment interval", "terms" = "Conditions of tenancy"),
+			"signatures" = list("tenant" = "Tenant", "landwarden" = "Landwarden")
+		),
+		"leave" = list(
+			"title" = "Leave of absence",
+			"fields" = list("property_id" = "Property", "reference" = "Lease reference", "duration" = "Term of leave", "fee" = "Agreed payment (mammons)"),
 			"signatures" = list("tenant" = "Tenant", "landwarden" = "Landwarden")
 		),
 		"mortgage" = list(
@@ -66,6 +82,7 @@
 	var/archive_id
 	var/filed_name
 	var/filed_at
+	var/leave_expires_at
 
 /obj/item/paper/housing_document/proc/get_form()
 	if(!istext(form_id) || !length(form_id))
@@ -87,6 +104,7 @@
 		var/list/filer = record["filed_by"]
 		filed_name = filer["name"]
 		filed_at = record["filed_at"]
+		leave_expires_at = record["expires_at"]
 	refresh_document()
 	return TRUE
 
@@ -109,6 +127,8 @@
 	var/list/output = list("<center><b>LAND REGISTRY<br>[form["title"]]</b></center><hr>")
 	if(archive_id)
 		output += "<b>Certified copy: [html_encode(archive_id)]</b><br>Filed by [html_encode(filed_name)] on [time2text(filed_at, "YYYY-MM-DD")].<hr>"
+	if(archive_id && leave_expires_at)
+		output += "<b>Leave expires (real date):</b> [time2text(leave_expires_at, "YYYY-MM-DD hh:mm")]<br><br>"
 	for(var/field in labels)
 		var/value = form_values[field]
 		var/display = length(value) ? html_encode(value) : "_____"
@@ -170,7 +190,39 @@
 		if(!(field in labels) || length(form_signatures))
 			return
 		var/value
-		if(field == "property_id")
+		if(form_id == "leave" && field == "duration")
+			var/list/terms = experimental_housing_leave_terms()
+			var/list/options = list()
+			for(var/term in terms)
+				options += term
+			value = input(user, "Choose the term of leave (8 weeks per real day).", labels[field]) as null|anything in options
+		else if(form_id == "leave" && field == "reference")
+			var/property_id = form_values["property_id"]
+			if(!property_id)
+				to_chat(user, span_warning("Select the property first."))
+				return
+			var/datum/experimental_property_record/property = SShousing.get_property_record(property_id)
+			var/list/leases = list()
+			if(property?.holder_id && property.tenure_type == EXP_PROPERTY_TENURE_RENTED)
+				for(var/document_id in SShousing.housing_documents)
+					var/list/lease = SShousing.housing_documents[document_id]
+					if(lease["form"] != "lease")
+						continue
+					var/list/values = lease["fields"]
+					var/list/signatures = lease["signatures"]
+					var/list/tenant = signatures["tenant"]
+					if(values["property_id"] == property_id && tenant["ckey"] == property.holder_id)
+						leases += document_id
+			if(!length(leases))
+				to_chat(user, span_warning("Select a property with a filed lease for its tenant first."))
+				return
+			value = input(user, "Which lease is this leave granted under?", labels[field]) as null|anything in leases
+		else if(form_id == "leave" && field == "fee")
+			var/fee = input(user, "Agreed payment in mammons.", labels[field], text2num("[form_values[field]]") || 0) as num|null
+			if(isnull(fee) || fee < 0 || fee != round(fee))
+				return
+			value = "[fee]"
+		else if(field == "property_id")
 			var/list/properties = list()
 			for(var/property_id in SShousing.property_records)
 				properties += property_id
@@ -184,6 +236,8 @@
 				value = trim(copytext(value, 1, 257))
 		if(!value || !can_edit_document(user) || revision != document_revision || length(form_signatures))
 			return
+		if(form_id == "leave" && field == "property_id" && value != form_values[field])
+			form_values["reference"] = null
 		form_values[field] = value
 		log_paper("[key_name(user)] filled [form_id] field [field]: [value]")
 	else
@@ -262,6 +316,16 @@
 	for(var/field in fields)
 		if(!istext(values[field]) || !length(trim(values[field])))
 			return FALSE
+	if(record["form"] == "leave")
+		var/list/terms = experimental_housing_leave_terms()
+		var/days = terms[values["duration"]]
+		var/fee = text2num(values["fee"])
+		if(!days || !isnum(fee) || fee < 0 || fee != round(fee))
+			return FALSE
+		if(!isnum(record["expires_at"]) || record["expires_at"] <= record["filed_at"])
+			return FALSE
+		if(abs(record["expires_at"] - (record["filed_at"] + days * MIDNIGHT_ROLLOVER)) > 5 MINUTES)
+			return FALSE
 	var/list/slots = form["signatures"]
 	for(var/slot in slots)
 		var/list/signature = signatures[slot]
@@ -298,6 +362,9 @@
 		to_chat(user, span_warning("That property is not registered."))
 		return null
 
+	if(document.form_id == "leave" && !can_file_property_leave(document, user))
+		return null
+
 	var/document_id = "D[next_housing_document_id]"
 	var/path = "[EXP_HOUSING_DOCUMENT_DIRECTORY][document_id].json"
 	while(fexists(path) || housing_documents[document_id])
@@ -314,6 +381,9 @@
 		"filed_by" = list("name" = user.real_name, "ckey" = user.ckey),
 		"filed_at" = world.realtime
 	)
+	if(document.form_id == "leave")
+		var/list/terms = experimental_housing_leave_terms()
+		record["expires_at"] = record["filed_at"] + terms[document.form_values["duration"]] * MIDNIGHT_ROLLOVER
 	if(!valid_housing_document(record))
 		return null
 	var/temp_path = "[path].tmp"
@@ -335,6 +405,59 @@
 	log_game("EXPERIMENTAL HOUSING: [key_name(user)] filed [document.form_id] ([document_id]), property '[property_id]'.")
 	qdel(document)
 	return document_id
+
+// Filed leave records are the source of truth; no second save file is needed.
+/datum/controller/subsystem/housing/proc/get_active_property_leave(property_id)
+	if(!istext(property_id) || !length(property_id))
+		return null
+	var/datum/experimental_property_record/property = get_property_record(property_id)
+	if(!property?.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_RENTED)
+		return null
+	var/list/active_leave
+	for(var/document_id in housing_documents)
+		var/list/record = housing_documents[document_id]
+		if(record["form"] != "leave" || record["expires_at"] <= world.realtime)
+			continue
+		var/list/values = record["fields"]
+		if(values["property_id"] != property_id)
+			continue
+		var/list/signatures = record["signatures"]
+		var/list/tenant = signatures["tenant"]
+		if(tenant["ckey"] != property.holder_id)
+			continue
+		if(!active_leave || record["expires_at"] > active_leave["expires_at"])
+			active_leave = record
+	return active_leave
+
+/datum/controller/subsystem/housing/proc/is_property_on_leave(property_id)
+	return !!get_active_property_leave(property_id)
+
+/datum/controller/subsystem/housing/proc/can_file_property_leave(obj/item/paper/housing_document/document, mob/living/user)
+	var/list/values = document.form_values
+	var/property_id = values["property_id"]
+	var/datum/experimental_property_record/property = get_property_record(property_id)
+	var/list/tenant = document.form_signatures["tenant"]
+	if(!property?.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_RENTED || tenant["ckey"] != property.holder_id)
+		to_chat(user, span_warning("The current tenant must sign the leave of absence."))
+		return FALSE
+	var/list/lease = get_housing_document(values["reference"])
+	if(!islist(lease) || lease["form"] != "lease")
+		to_chat(user, span_warning("A filed lease is required."))
+		return FALSE
+	var/list/lease_values = lease["fields"]
+	var/list/lease_signatures = lease["signatures"]
+	var/list/lease_tenant = lease_signatures["tenant"]
+	if(lease_values["property_id"] != property_id || lease_tenant["ckey"] != property.holder_id)
+		to_chat(user, span_warning("The referenced lease does not belong to this tenancy."))
+		return FALSE
+	var/list/terms = experimental_housing_leave_terms()
+	if(!terms[values["duration"]])
+		to_chat(user, span_warning("An approved term of leave must be selected."))
+		return FALSE
+	if(is_property_on_leave(property_id))
+		to_chat(user, span_warning("This property is already on leave."))
+		return FALSE
+	return TRUE
 
 #undef EXP_HOUSING_DOCUMENT_DIRECTORY
 #undef EXP_HOUSING_DOCUMENT_VERSION

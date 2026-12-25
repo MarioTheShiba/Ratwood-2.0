@@ -64,7 +64,12 @@
 				popup.add_history("PROPERTY NOT FOUND.")
 			else
 				var/holder = record.tenure_type == EXP_PROPERTY_TENURE_VACANT || !record.holder_name ? "NONE" : record.holder_name
-				popup.add_history("PROPERTY RECORD\n\nID .............. [record.property_id]\nTYPE ............ [record.property_type]\nSTATUS .......... [record.tenure_type]\nHOLDER .......... [holder]\nRENT ............ [record.rent_amount]\nDELINQUENCY ..... [record.delinquent_rounds] / [record.max_delinquent_rounds]")
+				var/output = "PROPERTY RECORD\n\nID .............. [record.property_id]\nTYPE ............ [record.property_type]\nSTATUS .......... [record.tenure_type]\nHOLDER .......... [holder]\nRENT ............ [record.rent_amount]\nDELINQUENCY ..... [record.delinquent_rounds] / [record.max_delinquent_rounds]"
+				if(experimental_housing_document_official(popup.user))
+					var/list/leave = SShousing.get_active_property_leave(record.property_id)
+					if(leave)
+						output += "\nLEAVE ........... [leave["id"]] UNTIL [time2text(leave["expires_at"], "YYYY-MM-DD hh:mm")]"
+				popup.add_history(output)
 		if("KEY")
 			if(SShousing.issue_property_key(arguments[1], popup.user))
 				popup.add_history("KEY ISSUED.")
@@ -166,6 +171,8 @@
 				var/list/signatures = record["signatures"]
 				var/list/filer = record["filed_by"]
 				var/list/output = list("[record["id"]] - [form["title"]]", "FILED BY [filer["name"]] ON [time2text(record["filed_at"], "YYYY-MM-DD")]")
+				if(record["form"] == "leave")
+					output += "LEAVE EXPIRES (REAL DATE): [time2text(record["expires_at"], "YYYY-MM-DD hh:mm")]"
 				for(var/field in labels)
 					output += "[labels[field]]: [values[field]]"
 				for(var/slot in signature_labels)
