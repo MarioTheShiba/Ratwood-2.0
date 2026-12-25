@@ -56,6 +56,7 @@
 	var/retainer_tier = 1
 	var/retainer_property_id
 	var/turf/retainer_post
+	var/list/retainer_post_coords
 	var/retainer_holder
 	// ckey -> character name; permission belongs to the introduced character, not their account alone.
 	var/list/retainer_guests = list()
@@ -85,6 +86,8 @@
 /mob/living/carbon/human/species/human/northern/household_guard/Initialize(mapload)
 	. = ..()
 	retainer_post = get_turf(src)
+	if(retainer_post)
+		retainer_post_coords = list(retainer_post.x, retainer_post.y, retainer_post.z)
 	retainer_last_rest_check = world.time
 	next_retainer_banter = world.time + rand(30 SECONDS, 75 SECONDS)
 	addtimer(CALLBACK(src, PROC_REF(after_creation)), 1 SECONDS)
@@ -100,13 +103,22 @@
 		dna.real_name = retainer_name
 	ADD_TRAIT(src, TRAIT_MEDIUMARMOR, TRAIT_GENERIC)
 	retainer_ready = TRUE
+	retainer_sync_holder()
 	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_sync_holder()
+	if(!SShousing)
+		return
+	if(retainer_post)
+		retainer_post = locate(retainer_post.x, retainer_post.y, retainer_post.z)
+	else if(length(retainer_post_coords) == 3)
+		retainer_post = locate(retainer_post_coords[1], retainer_post_coords[2], retainer_post_coords[3])
 	if(!retainer_post)
 		return
 	if(!retainer_property_id)
 		retainer_property_id = SShousing.get_property_id_at_turf(retainer_post)
+		if(retainer_property_id)
+			log_world("EXPERIMENTAL HOUSING: Watchman '[real_name]' bound to '[retainer_property_id]' at [AREACOORD(retainer_post)].")
 	if(retainer_property_id && !SShousing.is_property_turf(retainer_property_id, retainer_post))
 		retainer_property_id = null
 	var/datum/experimental_property_record/record = SShousing.get_property_record(retainer_property_id)
