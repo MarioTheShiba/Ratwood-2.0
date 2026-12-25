@@ -79,12 +79,15 @@
 	var/list/retainer_last_lines = list()
 	var/retainer_ready = FALSE
 	var/atom/retainer_errand
-	var/mob/living/carbon/human/retainer_feeder
+	var/list/retainer_benign_users = list()
+	var/retainer_defending_self = FALSE
+	var/next_retainer_aggro_banter = 0
 	var/retainer_errand_until = 0
 
 
 /mob/living/carbon/human/species/human/northern/household_guard/Initialize(mapload)
 	. = ..()
+	RegisterSignal(src, COMSIG_MOB_ATTACKED_BY_HAND, PROC_REF(retainer_on_hand_attack))
 	retainer_post = get_turf(src)
 	if(retainer_post)
 		retainer_post_coords = list(retainer_post.x, retainer_post.y, retainer_post.z)
@@ -140,35 +143,67 @@
 	// Unbound, admin-spawned test NPCs can defend themselves near their post.
 	return get_dist(retainer_post, T) <= 3
 
-/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_valid_target(mob/living/L)
-	return L && L != src && !QDELETED(L) && L.stat == CONSCIOUS && !L.looks_dead() && !L.InFullCritical() && retainer_contains(get_turf(L)) && retainer_contains(get_turf(src))
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_valid_target(mob/living/L, self_defense = FALSE)
+	if(!L || L == src || QDELETED(L) || L.stat != CONSCIOUS || L.looks_dead() || L.InFullCritical() || !isturf(L.loc) || !isturf(loc) || L.z != z)
+		return FALSE
+	if(retainer_contains(get_turf(L)) && retainer_contains(get_turf(src)))
+		return TRUE
+	// An attacker at the fence can still be struck, but the guard may not pursue them off the premises.
+	return self_defense && Adjacent(L)
 
 /mob/living/carbon/human/species/human/northern/household_guard/should_target(mob/living/L)
-	return L == target && retainer_valid_target(L) && !(L.alpha == 0 && L.rogue_sneaking) && !HAS_TRAIT(src, TRAIT_PACIFISM)
+	return L == target && retainer_valid_target(L, retainer_defending_self) && !(L.alpha == 0 && L.rogue_sneaking) && !HAS_TRAIT(src, TRAIT_PACIFISM)
+
+/mob/living/carbon/human/species/human/northern/household_guard/attack_hand(mob/user)
+	var/mob/living/carbon/human/H = user
+	// The parent human's faction check can treat even a helping hand as an attack.
+	if(istype(H) && H.used_intent?.type == INTENT_HELP)
+		retainer_benign_users |= H
+		. = ..()
+		retainer_benign_users -= H
+		return
+	return ..()
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_on_hand_attack(datum/source, mob/living/carbon/human/attacker, mob/living/carbon/human/victim, datum/martial_art/style)
+	SIGNAL_HANDLER
+	if(victim != src || !istype(attacker) || attacker == src || !attacker.used_intent)
+		return
+	if(istype(attacker.used_intent, /datum/intent/unarmed) || (attacker.used_intent.type in list(INTENT_HARM, INTENT_GRAB, INTENT_DISARM)))
+		// Native attack_hand only retaliates against hostile factions. A punch from an ally still counts.
+		INVOKE_ASYNC(src, PROC_REF(retaliate), attacker)
 
 /mob/living/carbon/human/species/human/northern/household_guard/attackby(obj/item/W, mob/user, params)
 	var/mob/living/carbon/human/H = user
 	if(istype(H) && !H.cmode && H.used_intent.type != INTENT_HARM && (istype(W, /obj/item/reagent_containers/food/snacks) || istype(W, /obj/item/reagent_containers/glass)))
-		retainer_feeder = H
+		retainer_benign_users |= H
 		. = ..()
-		retainer_feeder = null
+		retainer_benign_users -= H
 		return
 	return ..()
 
-/mob/living/carbon/human/species/human/northern/household_guard/retaliate(mob/living/L)
-	if(retainer_feeder && L == retainer_feeder && !retainer_feeder.cmode)
-		return
-	if(client || !retainer_ready || !retainer_valid_target(L))
+/mob/living/carbon/human/species/human/northern/household_guard/retaliate(mob/living/L, self_defense = TRUE)
+	if(L in retainer_benign_users)
+		var/mob/living/carbon/human/H = L
+		if(istype(H) && (!H.cmode || H.used_intent?.type == INTENT_HELP))
+			return
+	if(client || !retainer_ready || mode == NPC_AI_OFF || stat == DEAD || !retainer_valid_target(L, self_defense))
 		return
 	if(retainer_rest_until)
 		retainer_end_rest()
 	retainer_errand = null
-	..()
+	var/new_attacker = target != L || mode != NPC_AI_HUNT
+	..(L)
 	if(target == L)
+		retainer_defending_self = self_defense
+		cmode = TRUE
+		if(new_attacker && self_defense && world.time >= next_retainer_aggro_banter)
+			next_retainer_aggro_banter = world.time + 8 SECONDS
+			retainer_answer("self_defense")
 		handle_ai()
 
 /mob/living/carbon/human/species/human/northern/household_guard/back_to_idle()
 	..()
+	retainer_defending_self = FALSE
 	wander = FALSE
 	cmode = FALSE
 	clear_path()
@@ -181,7 +216,7 @@
 	retainer_sync_holder()
 	if(retainer_rest_until)
 		return
-	if(mode == NPC_AI_HUNT && !retainer_valid_target(target))
+	if(mode == NPC_AI_HUNT && !retainer_valid_target(target, retainer_defending_self))
 		back_to_idle()
 	. = ..()
 	if(mode == NPC_AI_IDLE)
@@ -206,7 +241,7 @@
 			var/mob/living/carbon/human/intruder = retainer_warned
 			retainer_warned = null
 			retainer_answer("trespass_escalate")
-			retaliate(intruder)
+			retaliate(intruder, FALSE)
 			return TRUE
 		else
 			return FALSE
@@ -446,7 +481,7 @@
 				return FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/move_along_path()
-	if(mode == NPC_AI_HUNT && !retainer_valid_target(target))
+	if(mode == NPC_AI_HUNT && !retainer_valid_target(target, retainer_defending_self))
 		back_to_idle()
 		return 0
 	for(var/turf/T as anything in myPath)
@@ -467,7 +502,7 @@
 	return FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/monkey_attack(mob/living/L)
-	if(!retainer_valid_target(L) || world.time < next_retainer_attack)
+	if(!retainer_valid_target(L, retainer_defending_self) || world.time < next_retainer_attack)
 		return FALSE
 	. = ..()
 	if(. && retainer_fatigue >= 80)
