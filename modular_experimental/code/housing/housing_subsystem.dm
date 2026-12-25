@@ -407,6 +407,7 @@ SUBSYSTEM_DEF(housing)
 			"holder_name" = record.holder_name,
 			"tenure_type" = record.tenure_type,
 			"rent_amount" = record.rent_amount,
+			"rent_interval_rounds" = record.rent_interval_rounds,
 			"delinquent_rounds" = record.delinquent_rounds,
 			"is_vacant" = is_vacant,
 			"can_request_key" = can_request_key

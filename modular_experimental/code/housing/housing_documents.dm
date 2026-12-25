@@ -1,6 +1,6 @@
 #define EXP_HOUSING_DOCUMENT_DIRECTORY "modular_experimental/data/housing/documents/"
 #define EXP_HOUSING_DOCUMENT_VERSION 1
-#define EXP_HOUSING_LEASE_INTERVAL "Weekly (each round)"
+#define EXP_HOUSING_LEASE_INTERVAL "Every third week (3 rounds)"
 #define EXP_HOUSING_LEASE_MAX_RENT 1000000
 
 // Eight in-game weeks pass in one real day. The term starts when the document is filed.
@@ -199,7 +199,7 @@
 			return
 		var/value
 		if(form_id == "lease" && field == "rent")
-			var/rent = input(user, "Agreed weekly rent in mammons.", labels[field], text2num("[form_values[field]]") || 0) as num|null
+			var/rent = input(user, "Agreed rent per three weeks, in mammons.", labels[field], text2num("[form_values[field]]") || 0) as num|null
 			if(isnull(rent) || rent <= 0 || rent > EXP_HOUSING_LEASE_MAX_RENT || rent != round(rent))
 				return
 			value = "[rent]"
@@ -457,7 +457,7 @@
 		return FALSE
 	var/rent = text2num(values["rent"])
 	if(!isnum(rent) || rent <= 0 || rent > EXP_HOUSING_LEASE_MAX_RENT || rent != round(rent) || values["interval"] != EXP_HOUSING_LEASE_INTERVAL)
-		to_chat(user, span_warning("The lease must specify a valid weekly rent."))
+		to_chat(user, span_warning("The lease must specify a valid rent for every third week."))
 		return FALSE
 	var/list/tenant = document.form_signatures["tenant"]
 	var/list/warden = document.form_signatures["landwarden"]

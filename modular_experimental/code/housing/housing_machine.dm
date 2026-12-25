@@ -56,7 +56,7 @@
 				var/number = add_zero("[index]", 2)
 				var/status = property["is_vacant"] ? "VACANT" : uppertext(property["tenure_type"])
 				var/holder = property["is_vacant"] || !property["holder_name"] ? "NONE" : property["holder_name"]
-				output += "\[[number]\] [property["property_id"]]\n     TYPE ........ [uppertext(property["property_type"])]\n     STATUS ...... [status]\n     HOLDER ...... [holder]\n     RENT ........ [property["rent_amount"]]\n     DELINQUENCY . [property["delinquent_rounds"]]\n"
+				output += "\[[number]\] [property["property_id"]]\n     TYPE ........ [uppertext(property["property_type"])]\n     STATUS ...... [status]\n     HOLDER ...... [holder]\n     RENT ........ [property["rent_amount"]] / [property["rent_interval_rounds"]] ROUND(S)\n     DELINQUENCY . [property["delinquent_rounds"]]\n"
 			popup.add_history(output.Join("\n"))
 		if("VIEW")
 			var/datum/experimental_property_record/record = SShousing.get_property_record(arguments[1])
@@ -64,7 +64,7 @@
 				popup.add_history("PROPERTY NOT FOUND.")
 			else
 				var/holder = record.tenure_type == EXP_PROPERTY_TENURE_VACANT || !record.holder_name ? "NONE" : record.holder_name
-				var/output = "PROPERTY RECORD\n\nID .............. [record.property_id]\nTYPE ............ [record.property_type]\nSTATUS .......... [record.tenure_type]\nHOLDER .......... [holder]\nRENT ............ [record.rent_amount]\nDELINQUENCY ..... [record.delinquent_rounds] / [record.max_delinquent_rounds]"
+				var/output = "PROPERTY RECORD\n\nID .............. [record.property_id]\nTYPE ............ [record.property_type]\nSTATUS .......... [record.tenure_type]\nHOLDER .......... [holder]\nRENT ............ [record.rent_amount] / [record.rent_interval_rounds] ROUND(S)\nDELINQUENCY ..... [record.delinquent_rounds] / [record.max_delinquent_rounds]"
 				if(experimental_housing_document_official(popup.user))
 					if(record.active_lease_id)
 						output += "\nACTIVE LEASE .... [record.active_lease_id]"

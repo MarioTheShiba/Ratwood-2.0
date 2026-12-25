@@ -22,3 +22,5 @@
 
 #define EXP_HOUSING_PROPERTY_RECORD_DIRECTORY "modular_experimental/data/housing/records"
 #define EXP_HOUSING_PROPERTY_RECORD_VERSION 1
+
+#define EXP_HOUSING_RENT_INTERVAL_ROUNDS 3

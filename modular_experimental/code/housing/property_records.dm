@@ -8,6 +8,7 @@
 	var/active_lease_id
 
 	var/rent_amount = 0
+	var/rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
 	var/delinquent_rounds = 0
 	var/max_delinquent_rounds = 2
 
@@ -61,6 +62,7 @@
 		"tenure_type" = tenure_type,
 		"active_lease_id" = active_lease_id,
 		"rent_amount" = rent_amount,
+		"rent_interval_rounds" = rent_interval_rounds,
 		"delinquent_rounds" = delinquent_rounds,
 		"max_delinquent_rounds" = max_delinquent_rounds,
 		"lock_id" = lock_id
@@ -121,12 +123,14 @@
 	var/old_delinquent_rounds = record.delinquent_rounds
 	var/old_lease_id = record.active_lease_id
 	var/old_rent = record.rent_amount
+	var/old_rent_interval = record.rent_interval_rounds
 
 	record.holder_id = normalized_holder_id
 	record.holder_name = holder_name
 	record.tenure_type = tenure_type
 	record.delinquent_rounds = 0
 	record.active_lease_id = lease_id
+	record.rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
 	if(lease_id)
 		record.rent_amount = lease_rent
 
@@ -137,6 +141,7 @@
 		record.delinquent_rounds = old_delinquent_rounds
 		record.active_lease_id = old_lease_id
 		record.rent_amount = old_rent
+		record.rent_interval_rounds = old_rent_interval
 
 		return FALSE
 
@@ -185,12 +190,14 @@
 	var/old_delinquent_rounds = record.delinquent_rounds
 	var/old_lease_id = record.active_lease_id
 	var/old_rent = record.rent_amount
+	var/old_rent_interval = record.rent_interval_rounds
 
 	record.holder_id = null
 	record.holder_name = null
 	record.tenure_type = EXP_PROPERTY_TENURE_VACANT
 	record.delinquent_rounds = 0
 	record.active_lease_id = null
+	record.rent_interval_rounds = EXP_HOUSING_RENT_INTERVAL_ROUNDS
 	if(old_lease_id)
 		var/list/definition = property_definitions[property_id]
 		if(definition)
@@ -203,6 +210,7 @@
 		record.delinquent_rounds = old_delinquent_rounds
 		record.active_lease_id = old_lease_id
 		record.rent_amount = old_rent
+		record.rent_interval_rounds = old_rent_interval
 
 		return FALSE
 
@@ -385,6 +393,10 @@
 	record.delinquent_rounds = max(0, round(data["delinquent_rounds"]))
 	if(tenure_type == EXP_PROPERTY_TENURE_RENTED && istext(data["active_lease_id"]))
 		record.active_lease_id = data["active_lease_id"]
+		// Existing signed weekly leases retain their original terms.
+		record.rent_interval_rounds = 1
+	if(data["rent_interval_rounds"] in list(1, EXP_HOUSING_RENT_INTERVAL_ROUNDS))
+		record.rent_interval_rounds = data["rent_interval_rounds"]
 
 	if(istext(data["lock_id"]) && length(data["lock_id"]))
 		record.lock_id = data["lock_id"]
