@@ -1,0 +1,189 @@
+// Public machine. It has no balance of its own; rent is credited directly to the registry Jawbank.
+/obj/structure/roguemachine/experimental_housing_counter
+	name = "RENTCLERK"
+	desc = "A clerk of brass and parchment. Insert mammons to pay rent, or touch its face to enquire at the Land Registry."
+	icon = 'icons/roguetown/misc/machines.dmi'
+	icon_state = "copperface"
+	density = TRUE
+	layer = BELOW_OBJ_LAYER
+	blade_dulling = DULLING_BASH
+
+/obj/structure/roguemachine/experimental_housing_counter/get_mechanics_examine(mob/user)
+	. = ..()
+	. += span_info("Use mammons on the Rentclerk to pay rent. Touch it to inspect your tenancy, request a key or print a form. Submit signed applications and leave requests by using the form on it.")
+
+/obj/structure/roguemachine/experimental_housing_counter/proc/can_use_counter(mob/living/user)
+	return !QDELETED(src) && ishuman(user) && user.client && user.canUseTopic(src, BE_CLOSE) && SSticker.current_state == GAME_STATE_PLAYING
+
+/obj/structure/roguemachine/experimental_housing_counter/attack_hand(mob/living/user)
+	. = ..()
+	if(. || !can_use_counter(user))
+		return
+	user.changeNext_move(CLICK_CD_INTENTCAP)
+	var/choice = input(user, "LAND REGISTRY\nInsert mammons directly to pay rent.", name) as null|anything in list("My properties", "Vacant properties", "Replacement key", "Print housing application", "Print leave request")
+	if(!choice || !can_use_counter(user))
+		return
+	switch(choice)
+		if("My properties")
+			show_tenancies(user)
+		if("Vacant properties")
+			show_vacancies(user)
+		if("Replacement key")
+			var/list/properties = SShousing.get_properties_for_holder(user.ckey)
+			if(!length(properties))
+				to_chat(user, span_notice("No property is registered to me."))
+				return
+			var/list/options = list()
+			for(var/owned_id in properties)
+				options += owned_id
+			var/property_id = input(user, "Which property requires a key?", name) as null|anything in options
+			if(!property_id || !can_use_counter(user))
+				return
+			if(!SShousing.issue_property_key(property_id, user))
+				to_chat(user, span_warning("The clerk could not issue a key."))
+		if("Print housing application")
+			print_request(user, "application")
+		if("Print leave request")
+			print_request(user, "leave_request")
+
+/obj/structure/roguemachine/experimental_housing_counter/attackby(obj/item/I, mob/living/user, params)
+	if(istype(I, /obj/item/roguecoin))
+		if(can_use_counter(user))
+			SShousing.accept_rent_coins(src, I, user, TRUE)
+		return
+	if(!istype(I, /obj/item/paper/housing_document))
+		return ..()
+	var/obj/item/paper/housing_document/document = I
+	if(!can_use_counter(user) || !user.is_holding(document))
+		return
+	if(!(document.form_id in list("application", "leave_request")))
+		to_chat(user, span_warning("Only applications and requests for leave may be submitted here."))
+		return
+	if(document.archive_id || document.mailer || document.trapped || (document.resistance_flags & ON_FIRE))
+		to_chat(user, span_warning("This document cannot be submitted."))
+		return
+	var/document_id = SShousing.file_housing_document(document, user)
+	if(!document_id)
+		to_chat(user, span_warning("The clerk could not accept this document."))
+		return
+	to_chat(user, span_notice("Request [document_id] filed for the Landwarden. It has not been approved."))
+
+/obj/structure/roguemachine/experimental_housing_counter/proc/print_request(mob/living/user, form_id)
+	if(!(form_id in list("application", "leave_request")) || !can_use_counter(user))
+		return
+	var/obj/item/paper/housing_document/document = new(get_turf(src))
+	if(!document.set_form(form_id))
+		qdel(document)
+		return
+	user.put_in_hands(document)
+	to_chat(user, span_notice("Fill and sign the form, then submit it to the clerk."))
+
+/obj/structure/roguemachine/experimental_housing_counter/proc/show_vacancies(mob/living/user)
+	var/list/rows = list()
+	for(var/property_id in SShousing.property_records)
+		var/datum/experimental_property_record/property = SShousing.get_property_record(property_id)
+		if(property?.tenure_type != EXP_PROPERTY_TENURE_VACANT || property.holder_id)
+			continue
+		rows += "[property_id] - [property.property_type] ([property.rent_amount]m listed rent)"
+	if(!length(rows))
+		to_chat(user, span_notice("No vacant properties are listed."))
+		return
+	to_chat(user, span_notice("VACANT PROPERTIES"))
+	for(var/row in rows)
+		to_chat(user, span_notice(row))
+
+/obj/structure/roguemachine/experimental_housing_counter/proc/show_tenancies(mob/living/user)
+	var/list/properties = SShousing.get_properties_for_holder(user.ckey)
+	if(!length(properties))
+		to_chat(user, span_notice("No property is registered to me."))
+		return
+	for(var/property_id in properties)
+		var/datum/experimental_property_record/property = properties[property_id]
+		to_chat(user, span_notice("[property_id] - [property.tenure_type]"))
+		var/list/rent = SShousing.get_property_rent_status(property)
+		if(rent)
+			to_chat(user, span_notice("Rent: [property.rent_amount]m per [property.rent_interval_rounds] rounds. Arrears: [rent["due"]]m. Prepaid: [rent["credit"]]m. Next rent in [rent["next_in"]] rounds. May pay: [rent["payable"]]m."))
+		var/list/leave = SShousing.get_active_property_leave(property_id)
+		if(leave)
+			to_chat(user, span_notice("Leave approved until [time2text(leave["expires_at"], "YYYY-MM-DD hh:mm")] (real date)."))
+		else
+			var/list/request = SShousing.get_latest_leave_request(property)
+			if(SShousing.is_reviewable_leave_request(request))
+				to_chat(user, span_notice("Leave request [request["id"]] awaiting approval. [SShousing.is_property_on_pending_leave(property_id) ? "Temporary protection in effect." : "Temporary protection has expired."]"))
+
+// Public filing may never execute a lease or any other official instrument.
+/datum/controller/subsystem/housing/proc/can_file_public_housing_request(obj/item/paper/housing_document/document, mob/living/user)
+	var/list/values = document.form_values
+	var/datum/experimental_property_record/property = get_property_record(values["property_id"])
+	if(!property)
+		return FALSE
+	var/slot = document.form_id == "application" ? "applicant" : "tenant"
+	var/list/signer = document.form_signatures[slot]
+	if(!islist(signer) || (signer["ckey"] != user.ckey && !experimental_housing_document_official(user)))
+		return FALSE
+	if(document.form_id == "application")
+		if(property.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_VACANT || signer["name"] != values["applicant"])
+			to_chat(user, span_warning("The property must be vacant and the applicant must sign in their own name."))
+			return FALSE
+		for(var/document_id in housing_documents)
+			var/list/record = housing_documents[document_id]
+			if(record["form"] != "application" || record["filed_at"] + MIDNIGHT_ROLLOVER <= world.realtime)
+				continue
+			var/list/old_values = record["fields"]
+			var/list/signatures = record["signatures"]
+			var/list/applicant = signatures["applicant"]
+			if(old_values["property_id"] == property.property_id && applicant["ckey"] == signer["ckey"])
+				to_chat(user, span_warning("An application for this property has already been submitted today."))
+				return FALSE
+		return TRUE
+	if(document.form_id != "leave_request" || !property.has_rent_account() || property.holder_id != signer["ckey"] || property.active_lease_id != values["reference"] || is_property_on_leave(property.property_id))
+		to_chat(user, span_warning("Only the current tenant may request leave under their active lease."))
+		return FALSE
+	var/list/latest = get_latest_leave_request(property)
+	if(latest && latest["filed_at"] + 7 * MIDNIGHT_ROLLOVER > world.realtime)
+		to_chat(user, span_warning("A request for this lease was already filed within the past seven real days."))
+		return FALSE
+	return TRUE
+
+/datum/controller/subsystem/housing/proc/get_latest_leave_request(datum/experimental_property_record/property)
+	if(!property?.has_rent_account())
+		return null
+	var/list/latest
+	for(var/document_id in housing_documents)
+		var/list/record = housing_documents[document_id]
+		if(record["form"] != "leave_request")
+			continue
+		var/list/values = record["fields"]
+		var/list/signatures = record["signatures"]
+		var/list/tenant = signatures["tenant"]
+		if(values["property_id"] != property.property_id || values["reference"] != property.active_lease_id || tenant["ckey"] != property.holder_id)
+			continue
+		if(!latest || record["filed_at"] >= latest["filed_at"])
+			latest = record
+	return latest
+
+/datum/controller/subsystem/housing/proc/is_reviewable_leave_request(list/request)
+	if(!islist(request) || request["form"] != "leave_request")
+		return FALSE
+	var/list/values = request["fields"]
+	var/datum/experimental_property_record/property = get_property_record(values["property_id"])
+	if(!property?.has_rent_account() || get_latest_leave_request(property) != request || is_property_on_leave(property.property_id))
+		return FALSE
+	for(var/document_id in housing_documents)
+		var/list/record = housing_documents[document_id]
+		if(record["form"] != "leave")
+			continue
+		if(record["request_id"] == request["id"])
+			return FALSE
+		var/list/leave_values = record["fields"]
+		if(leave_values["reference"] == property.active_lease_id && record["filed_at"] >= request["filed_at"])
+			return FALSE
+	return TRUE
+
+// A pending request stays on file but only protects the tenant for the first real day.
+/datum/controller/subsystem/housing/proc/is_property_on_pending_leave(property_id)
+	var/list/request = get_latest_leave_request(get_property_record(property_id))
+	return is_reviewable_leave_request(request) && world.realtime < request["filed_at"] + MIDNIGHT_ROLLOVER
+
+/datum/controller/subsystem/housing/proc/is_property_eviction_protected(property_id)
+	return is_property_on_leave(property_id) || is_property_on_pending_leave(property_id)

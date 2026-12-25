@@ -43,7 +43,7 @@
 
 	switch(command)
 		if("HELP")
-			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nRENT <property_id>\nFORMS\nPRINT <form>\nARCHIVE \[page\]\nFILES <property_id> \[page\]\nRECORD <document_id>\nCOPY <document_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
+			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nRENT <property_id>\nFORMS\nPRINT <form>\nREQUESTS \[page\]\nPREPARELEAVE <request_id>\nARCHIVE \[page\]\nFILES <property_id> \[page\]\nRECORD <document_id>\nCOPY <document_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
 		if("LIST")
 			var/list/properties = SShousing.get_property_management_data(popup.user)
 			if(!length(properties))
@@ -73,6 +73,8 @@
 					if(record.active_lease_id)
 						output += "\nACTIVE LEASE .... [record.active_lease_id]"
 					var/list/leave = SShousing.get_active_property_leave(record.property_id)
+					if(SShousing.is_property_on_pending_leave(record.property_id))
+						output += "\nPENDING LEAVE ... TEMPORARY EVICTION PROTECTION"
 					if(leave)
 						output += "\nLEAVE ........... [leave["id"]] UNTIL [time2text(leave["expires_at"], "YYYY-MM-DD hh:mm")]"
 				popup.add_history(output)
@@ -129,13 +131,42 @@
 	return TRUE
 
 /obj/structure/roguemachine/experimental_housing/proc/execute_document_command(datum/browser/experimental_terminal/popup, command, list/arguments)
-	if(!(command in list("FORMS", "PRINT", "ARCHIVE", "FILES", "RECORD", "COPY")))
+	if(!(command in list("FORMS", "PRINT", "ARCHIVE", "FILES", "RECORD", "COPY", "REQUESTS", "PREPARELEAVE")))
 		return FALSE
 	if(!experimental_housing_document_official(popup.user))
 		popup.add_history("ACCESS DENIED. LANDWARDEN ONLY.")
 		return TRUE
 	var/list/forms = experimental_housing_document_forms()
 	switch(command)
+		if("REQUESTS")
+			if(length(arguments) > 1)
+				popup.invalid_syntax("REQUESTS \[page\]")
+				return TRUE
+			var/page = length(arguments) ? text2num(arguments[1]) : 1
+			if(!isnum(page) || page < 1 || page != round(page))
+				popup.add_history("INVALID PAGE.")
+				return TRUE
+			show_public_requests(popup, page)
+		if("PREPARELEAVE")
+			if(length(arguments) != 1)
+				popup.invalid_syntax("PREPARELEAVE <request_id>")
+				return TRUE
+			var/list/request = SShousing.get_housing_document(arguments[1])
+			if(!SShousing.is_reviewable_leave_request(request))
+				popup.add_history("REQUEST NO LONGER AWAITING APPROVAL.")
+				return TRUE
+			var/obj/item/paper/housing_document/document = new(get_turf(src))
+			if(!document.set_form("leave"))
+				qdel(document)
+				return TRUE
+			var/list/fields = request["fields"]
+			var/list/signatures = request["signatures"]
+			document.form_values = fields.Copy()
+			document.form_signatures = signatures.Copy()
+			document.source_leave_request_id = request["id"]
+			document.refresh_document()
+			popup.user.put_in_hands(document)
+			popup.add_history("AGREEMENT PRINTED WITH TENANT SIGNATURE. COLLECT OR CONFIRM THE AGREED FEE, SIGN AND FILE TO GRANT LEAVE.")
 		if("FORMS")
 			if(length(arguments))
 				popup.invalid_syntax("FORMS")
@@ -233,4 +264,34 @@
 		var/list/values = record["fields"]
 		var/property = values["property_id"] || "-"
 		output += "[record["id"]] - [form["title"]] - [property]"
+	popup.add_history(output.Join("\n"))
+
+/obj/structure/roguemachine/experimental_housing/proc/show_public_requests(datum/browser/experimental_terminal/popup, page)
+	var/list/matches = list()
+	for(var/document_id in SShousing.housing_documents)
+		var/list/record = SShousing.housing_documents[document_id]
+		var/list/fields = record["fields"]
+		var/datum/experimental_property_record/property = SShousing.get_property_record(fields["property_id"])
+		if(record["form"] == "application" && property?.tenure_type == EXP_PROPERTY_TENURE_VACANT)
+			matches += document_id
+		else if(record["form"] == "leave_request" && SShousing.is_reviewable_leave_request(record))
+			matches += document_id
+	if(!length(matches))
+		popup.add_history("NO REQUESTS AWAITING REVIEW.")
+		return
+	var/page_size = 12
+	var/pages = max(1, CEILING(length(matches) / page_size, 1))
+	if(page > pages)
+		popup.add_history("PAGE NOT FOUND. [pages] PAGE(S) AVAILABLE.")
+		return
+	var/list/output = list("REQUESTS - PAGE [page] OF [pages]")
+	var/start = length(matches) - (page - 1) * page_size
+	for(var/i = start; i > max(0, start - page_size); i--)
+		var/list/record = SShousing.housing_documents[matches[i]]
+		var/list/fields = record["fields"]
+		var/list/signatures = record["signatures"]
+		var/list/signer = signatures[record["form"] == "application" ? "applicant" : "tenant"]
+		output += "[record["id"]] - [fields["property_id"]] - [signer["name"]] ([record["form"]])"
+		if(record["form"] == "leave_request")
+			output += "    [fields["duration"]], [fields["fee"]]m offered. [SShousing.is_property_on_pending_leave(fields["property_id"]) ? "Protected" : "Grace expired"]."
 	popup.add_history(output.Join("\n"))

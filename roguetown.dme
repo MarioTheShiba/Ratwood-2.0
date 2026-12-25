@@ -3876,6 +3876,7 @@
 #include "modular_experimental\code\housing\housing_machine.dm"
 #include "modular_experimental\code\housing\housing_jawbank.dm"
 #include "modular_experimental\code\housing\housing_rent.dm"
+#include "modular_experimental\code\housing\housing_counter.dm"
 #include "modular_experimental\code\housing\property_region.dm"
 #include "modular_experimental\code\mapping\experimental_greybox.dm"
 #include "modular_experimental\code\jobs\landwarden.dm"

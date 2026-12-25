@@ -193,6 +193,11 @@
 	if(record.tenure_type == EXP_PROPERTY_TENURE_VACANT && !record.holder_id)
 		return TRUE
 
+	// Administrative clears remain possible; a Landwarden cannot evict protected tenants.
+	if(experimental_housing_document_official(actor) && is_property_eviction_protected(property_id))
+		to_chat(actor, span_warning("This tenancy is protected by a leave of absence or pending request."))
+		return FALSE
+
 	var/old_holder_id = record.holder_id
 	var/old_holder_name = record.holder_name
 	var/old_tenure_type = record.tenure_type

@@ -37,6 +37,11 @@
 			"fields" = list("property_id" = "Property", "reference" = "Lease reference", "duration" = "Term of leave", "fee" = "Agreed payment (mammons)"),
 			"signatures" = list("tenant" = "Tenant", "landwarden" = "Landwarden")
 		),
+		"leave_request" = list(
+			"title" = "Request for leave of absence",
+			"fields" = list("property_id" = "Property", "reference" = "Lease reference", "duration" = "Requested term", "fee" = "Offered payment (mammons)"),
+			"signatures" = list("tenant" = "Tenant")
+		),
 		"mortgage" = list(
 			"title" = "Mortgage agreement",
 			"fields" = list("property_id" = "Property", "borrower" = "Borrower", "principal" = "Principal (mammons)", "repayment" = "Repayment and due dates", "terms" = "Conditions of the loan"),
@@ -85,6 +90,7 @@
 	var/filed_name
 	var/filed_at
 	var/leave_expires_at
+	var/source_leave_request_id
 
 /obj/item/paper/housing_document/proc/get_form()
 	if(!istext(form_id) || !length(form_id))
@@ -203,13 +209,13 @@
 			if(isnull(rent) || rent <= 0 || rent > EXP_HOUSING_LEASE_MAX_RENT || rent != round(rent))
 				return
 			value = "[rent]"
-		else if(form_id == "leave" && field == "duration")
+		else if((form_id in list("leave", "leave_request")) && field == "duration")
 			var/list/terms = experimental_housing_leave_terms()
 			var/list/options = list()
 			for(var/term in terms)
 				options += term
 			value = input(user, "Choose the term of leave (8 weeks per real day).", labels[field]) as null|anything in options
-		else if(form_id == "leave" && field == "reference")
+		else if((form_id in list("leave", "leave_request")) && field == "reference")
 			var/property_id = form_values["property_id"]
 			if(!property_id)
 				to_chat(user, span_warning("Select the property first."))
@@ -230,8 +236,8 @@
 				to_chat(user, span_warning("Select a property with a filed lease for its tenant first."))
 				return
 			value = input(user, "Which lease is this leave granted under?", labels[field]) as null|anything in leases
-		else if(form_id == "leave" && field == "fee")
-			var/fee = input(user, "Agreed payment in mammons.", labels[field], text2num("[form_values[field]]") || 0) as num|null
+		else if((form_id in list("leave", "leave_request")) && field == "fee")
+			var/fee = input(user, form_id == "leave_request" ? "Offered payment in mammons." : "Agreed payment in mammons.", labels[field], text2num("[form_values[field]]") || 0) as num|null
 			if(isnull(fee) || fee < 0 || fee != round(fee))
 				return
 			value = "[fee]"
@@ -239,7 +245,9 @@
 			var/list/properties = list()
 			for(var/property_id in SShousing.property_records)
 				var/datum/experimental_property_record/property = SShousing.property_records[property_id]
-				if(form_id == "lease" && (property.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_VACANT))
+				if((form_id in list("lease", "application")) && (property.holder_id || property.tenure_type != EXP_PROPERTY_TENURE_VACANT))
+					continue
+				if(form_id == "leave_request" && (!property?.active_lease_id || property.holder_id != user.ckey))
 					continue
 				properties += property_id
 			if(!length(properties))
@@ -253,7 +261,7 @@
 		if(!value || !can_edit_document(user) || revision != document_revision || length(form_signatures))
 			return
 		if(field == "property_id" && value != form_values[field])
-			if(form_id == "leave")
+			if(form_id in list("leave", "leave_request"))
 				form_values["reference"] = null
 			else if(form_id == "lease")
 				var/datum/experimental_property_record/property = SShousing.get_property_record(value)
@@ -311,6 +319,7 @@
 	..()
 	// A washed or otherwise cleared form is no longer an official document.
 	form_id = null
+	source_leave_request_id = null
 	form_values.Cut()
 	form_signatures.Cut()
 	document_revision++
@@ -341,16 +350,17 @@
 	for(var/field in fields)
 		if(!istext(values[field]) || !length(trim(values[field])))
 			return FALSE
-	if(record["form"] == "leave")
+	if(record["form"] in list("leave", "leave_request"))
 		var/list/terms = experimental_housing_leave_terms()
 		var/days = terms[values["duration"]]
 		var/fee = text2num(values["fee"])
 		if(!days || !isnum(fee) || fee < 0 || fee != round(fee))
 			return FALSE
-		if(!isnum(record["expires_at"]) || record["expires_at"] <= record["filed_at"])
-			return FALSE
-		if(abs(record["expires_at"] - (record["filed_at"] + days * MIDNIGHT_ROLLOVER)) > 5 MINUTES)
-			return FALSE
+		if(record["form"] == "leave")
+			if(!isnum(record["expires_at"]) || record["expires_at"] <= record["filed_at"])
+				return FALSE
+			if(abs(record["expires_at"] - (record["filed_at"] + days * MIDNIGHT_ROLLOVER)) > 5 MINUTES)
+				return FALSE
 	var/list/slots = form["signatures"]
 	for(var/slot in slots)
 		var/list/signature = signatures[slot]
@@ -377,7 +387,9 @@
 	log_world("EXPERIMENTAL HOUSING: Loaded [length(housing_documents)] archived document\s.")
 
 /datum/controller/subsystem/housing/proc/file_housing_document(obj/item/paper/housing_document/document, mob/living/user)
-	if(!experimental_housing_document_official(user) || QDELETED(document) || document.archive_id || !user.is_holding(document))
+	if(!ishuman(user) || !user.client || QDELETED(document) || document.archive_id || !user.is_holding(document))
+		return null
+	if(!(document.form_id in list("application", "leave_request")) && !experimental_housing_document_official(user))
 		return null
 	if(!document.fields_complete() || !document.signatures_complete())
 		to_chat(user, span_warning("All fields and signatures must be completed before filing."))
@@ -387,6 +399,8 @@
 		to_chat(user, span_warning("That property is not registered."))
 		return null
 
+	if((document.form_id in list("application", "leave_request")) && !can_file_public_housing_request(document, user))
+		return null
 	if(document.form_id == "lease" && !can_file_property_lease(document, user))
 		return null
 	if(document.form_id == "leave" && !can_file_property_leave(document, user))
@@ -409,6 +423,8 @@
 		"filed_at" = world.realtime
 	)
 	if(document.form_id == "leave")
+		if(document.source_leave_request_id)
+			record["request_id"] = document.source_leave_request_id
 		var/list/terms = experimental_housing_leave_terms()
 		record["expires_at"] = record["filed_at"] + terms[document.form_values["duration"]] * MIDNIGHT_ROLLOVER
 	if(!valid_housing_document(record))
@@ -517,6 +533,15 @@
 	if(is_property_on_leave(property_id))
 		to_chat(user, span_warning("This property is already on leave."))
 		return FALSE
+	if(document.source_leave_request_id)
+		var/list/request = get_housing_document(document.source_leave_request_id)
+		if(!is_reviewable_leave_request(request))
+			to_chat(user, span_warning("That leave request is no longer available for approval."))
+			return FALSE
+		var/list/request_values = request["fields"]
+		for(var/field in request_values)
+			if(values[field] != request_values[field])
+				return FALSE
 	return TRUE
 
 #undef EXP_HOUSING_DOCUMENT_DIRECTORY

@@ -27,16 +27,16 @@
 		return FALSE
 	return experimental_housing_document_official(user) || record.holder_id == user.ckey
 
-/datum/controller/subsystem/housing/proc/get_payable_rent_properties(mob/living/user)
+/datum/controller/subsystem/housing/proc/get_payable_rent_properties(mob/living/user, holder_only = FALSE)
 	var/list/results = list()
 	for(var/property_id in property_records)
 		var/datum/experimental_property_record/record = property_records[property_id]
-		if(can_pay_property_rent(record, user))
+		if(can_pay_property_rent(record, user) && (!holder_only || record.holder_id == user.ckey))
 			results += property_id
 	return results
 
 // Pay a lease at the registry or Jawbank. A general deposit never counts towards rent.
-/datum/controller/subsystem/housing/proc/accept_rent_coins(obj/structure/roguemachine/machine, obj/item/roguecoin/coin, mob/living/user)
+/datum/controller/subsystem/housing/proc/accept_rent_coins(obj/structure/roguemachine/machine, obj/item/roguecoin/coin, mob/living/user, holder_only = FALSE)
 	if(!ishuman(user) || !user.client || QDELETED(machine) || QDELETED(coin) || !user.canUseTopic(machine, BE_CLOSE) || !user.is_holding(coin))
 		return FALSE
 	if(SSticker.current_state != GAME_STATE_PLAYING)
@@ -51,7 +51,7 @@
 	if(!bank || !bank.get_linked_fund())
 		to_chat(user, span_warning("The registry's Jawbank is unavailable."))
 		return FALSE
-	var/list/properties = get_payable_rent_properties(user)
+	var/list/properties = get_payable_rent_properties(user, holder_only)
 	if(!length(properties))
 		to_chat(user, span_warning("I have no tenancy to pay for."))
 		return FALSE
@@ -63,7 +63,7 @@
 	if(!property_id || QDELETED(machine) || QDELETED(coin) || QDELETED(user) || !user.client || !user.canUseTopic(machine, BE_CLOSE) || !user.is_holding(coin) || coin.get_real_price() != amount || SSticker.current_state != GAME_STATE_PLAYING)
 		return FALSE
 	var/datum/experimental_property_record/record = get_property_record(property_id)
-	if(!can_pay_property_rent(record, user) || record.active_lease_id != lease_ids[property_id])
+	if(!can_pay_property_rent(record, user) || (holder_only && record.holder_id != user.ckey) || record.active_lease_id != lease_ids[property_id])
 		return FALSE
 	var/list/status = get_property_rent_status(record)
 	bank = SStreasury.find_jawbank_for_fund_id("housing")
