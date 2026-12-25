@@ -9,6 +9,9 @@ SUBSYSTEM_DEF(housing)
 
 	var/list/property_turfs = list()
 	var/list/property_by_turf = list()
+	// Turf references can change during map loading or construction. Plot membership is positional.
+	var/list/property_by_position = list()
+	var/list/property_positions = list()
 	var/list/persistent_properties = list()
 	var/list/property_definitions = list()
 	var/list/property_records = list()
@@ -54,7 +57,10 @@ SUBSYSTEM_DEF(housing)
 		return FALSE
 
 
-	var/existing_property_id = property_by_turf[T]
+	var/position_key = "[T.x],[T.y],[T.z]"
+	var/existing_property_id = property_by_position[position_key]
+	if(!existing_property_id)
+		existing_property_id = property_by_turf[T]
 
 	if(existing_property_id && existing_property_id != property_id)
 		log_mapping(
@@ -71,6 +77,12 @@ SUBSYSTEM_DEF(housing)
 
 	turfs[T] = TRUE
 	property_by_turf[T] = property_id
+	property_by_position[position_key] = property_id
+	var/list/positions = property_positions[property_id]
+	if(!positions)
+		positions = list()
+		property_positions[property_id] = positions
+	positions[position_key] = list(T.x, T.y, T.z)
 
 	return TRUE
 
@@ -79,19 +91,26 @@ SUBSYSTEM_DEF(housing)
 	if(!istext(property_id) || !length(property_id))
 		return null
 
-	return property_turfs[property_id]
+	var/list/positions = property_positions[property_id]
+	if(!positions)
+		return property_turfs[property_id]
+
+	// Return the current turfs even if the original mapped ones have been replaced.
+	var/list/live_turfs = list()
+	for(var/position_key in positions)
+		var/list/coords = positions[position_key]
+		var/turf/T = locate(coords[1], coords[2], coords[3])
+		if(T)
+			live_turfs[T] = TRUE
+	property_turfs[property_id] = live_turfs
+	return live_turfs
 
 
 /datum/controller/subsystem/housing/proc/is_property_turf(property_id, turf/T)
-	if(!T)
+	if(!T || !istext(property_id) || !length(property_id))
 		return FALSE
 
-	var/list/turfs = get_property_turfs(property_id)
-
-	if(!turfs)
-		return FALSE
-
-	return !!turfs[T]
+	return get_property_id_at_turf(T) == property_id
 
 
 /datum/controller/subsystem/housing/proc/get_property_bounds(property_id)
@@ -297,6 +316,9 @@ SUBSYSTEM_DEF(housing)
 	if(!T)
 		return null
 
+	var/property_id = property_by_position["[T.x],[T.y],[T.z]"]
+	if(property_id)
+		return property_id
 	return property_by_turf[T]
 
 /datum/controller/subsystem/housing/proc/register_property_definition(
