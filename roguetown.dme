@@ -3872,6 +3872,7 @@
 #include "modular_experimental\code\housing\safe.dm"
 #include "modular_experimental\code\housing\property_doors.dm"
 #include "modular_experimental\code\housing\property_keys.dm"
+#include "modular_experimental\code\housing\housing_documents.dm"
 #include "modular_experimental\code\housing\housing_machine.dm"
 #include "modular_experimental\code\housing\property_region.dm"
 #include "modular_experimental\code\mapping\experimental_greybox.dm"

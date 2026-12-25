@@ -1,0 +1,340 @@
+#define EXP_HOUSING_DOCUMENT_DIRECTORY "modular_experimental/data/housing/documents/"
+#define EXP_HOUSING_DOCUMENT_VERSION 1
+
+// Field names are part of the save format. Keep them stable when changing the wording.
+/proc/experimental_housing_document_forms()
+	var/static/list/forms = list(
+		"application" = list(
+			"title" = "Housing application",
+			"fields" = list("property_id" = "Property", "applicant" = "Applicant", "occupation" = "Occupation", "terms" = "Requested tenancy and particulars"),
+			"signatures" = list("applicant" = "Applicant")
+		),
+		"deed" = list(
+			"title" = "Deed of ownership",
+			"fields" = list("property_id" = "Property", "owner" = "Grantee", "price" = "Consideration (mammons)", "terms" = "Terms of conveyance"),
+			"signatures" = list("owner" = "Grantee", "landwarden" = "Landwarden")
+		),
+		"lease" = list(
+			"title" = "Lease agreement",
+			"fields" = list("property_id" = "Property", "tenant" = "Tenant", "rent" = "Rent (mammons)", "interval" = "Payment interval", "terms" = "Conditions of tenancy"),
+			"signatures" = list("tenant" = "Tenant", "landwarden" = "Landwarden")
+		),
+		"mortgage" = list(
+			"title" = "Mortgage agreement",
+			"fields" = list("property_id" = "Property", "borrower" = "Borrower", "principal" = "Principal (mammons)", "repayment" = "Repayment and due dates", "terms" = "Conditions of the loan"),
+			"signatures" = list("borrower" = "Borrower", "landwarden" = "Landwarden")
+		),
+		"arrears" = list(
+			"title" = "Notice of arrears",
+			"fields" = list("property_id" = "Property", "debtor" = "Debtor", "amount" = "Amount owed (mammons)", "deadline" = "Due by", "reference" = "Relevant agreement"),
+			"signatures" = list("landwarden" = "Landwarden")
+		),
+		"eviction" = list(
+			"title" = "Eviction order",
+			"fields" = list("property_id" = "Property", "tenant" = "Tenant", "deadline" = "Date to vacate", "reason" = "Grounds and relevant agreement"),
+			"signatures" = list("landwarden" = "Landwarden")
+		),
+		"transfer" = list(
+			"title" = "Deed of transfer",
+			"fields" = list("property_id" = "Property", "grantor" = "Present owner", "grantee" = "New owner", "price" = "Consideration (mammons)", "terms" = "Conditions of transfer"),
+			"signatures" = list("grantor" = "Present owner", "grantee" = "New owner", "landwarden" = "Landwarden")
+		),
+		"receipt" = list(
+			"title" = "Treasury receipt",
+			"fields" = list("property_id" = "Property", "payer" = "Payer", "amount" = "Amount (mammons)", "purpose" = "Purpose of payment"),
+			"signatures" = list("landwarden" = "Landwarden")
+		),
+		"petition" = list(
+			"title" = "Petition to the Crown",
+			"fields" = list("subject" = "Subject", "request" = "Petition"),
+			"signatures" = list("landwarden" = "Landwarden")
+		)
+	)
+	return forms
+
+/proc/experimental_housing_document_official(mob/user)
+	return ishuman(user) && user.client && istype(user.mind?.assigned_role, /datum/job/roguetown/landwarden)
+
+// A form carries its own data. Never derive ownership or signatures from the paper's HTML.
+/obj/item/paper/housing_document
+	name = "registry form"
+	desc = "A form issued by the land registry."
+	var/form_id
+	var/list/form_values = list()
+	var/list/form_signatures = list()
+	var/document_revision = 0
+	var/archive_id
+	var/filed_name
+	var/filed_at
+
+/obj/item/paper/housing_document/proc/get_form()
+	if(!istext(form_id) || !length(form_id))
+		return null
+	var/list/forms = experimental_housing_document_forms()
+	return forms[form_id]
+
+/obj/item/paper/housing_document/proc/set_form(new_form_id, list/record)
+	form_id = new_form_id
+	var/list/form = get_form()
+	if(!form)
+		return FALSE
+	if(record)
+		var/list/values = record["fields"]
+		var/list/signatures = record["signatures"]
+		form_values = values.Copy()
+		form_signatures = signatures.Copy()
+		archive_id = record["id"]
+		var/list/filer = record["filed_by"]
+		filed_name = filer["name"]
+		filed_at = record["filed_at"]
+	refresh_document()
+	return TRUE
+
+/obj/item/paper/housing_document/proc/refresh_document()
+	info = build_read_info(FALSE)
+	update_icon_state()
+
+/obj/item/paper/housing_document/update_icon_state()
+	. = ..()
+	var/list/form = get_form()
+	if(form && !folded && !mailer)
+		name = archive_id ? "certified copy - [form["title"]]" : form["title"]
+
+/obj/item/paper/housing_document/build_read_info(include_field_links = TRUE)
+	var/list/form = get_form()
+	if(!form)
+		return "An invalid registry form."
+	var/list/labels = form["fields"]
+	var/list/signature_labels = form["signatures"]
+	var/list/output = list("<center><b>LAND REGISTRY<br>[form["title"]]</b></center><hr>")
+	if(archive_id)
+		output += "<b>Certified copy: [html_encode(archive_id)]</b><br>Filed by [html_encode(filed_name)] on [time2text(filed_at, "YYYY-MM-DD")].<hr>"
+	for(var/field in labels)
+		var/value = form_values[field]
+		var/display = length(value) ? html_encode(value) : "_____"
+		if(include_field_links && !archive_id && !length(form_signatures))
+			display = "<a href='?src=[REF(src)];document_field=[field]'>[display]</a>"
+		output += "<b>[labels[field]]:</b> [display]<br><br>"
+	output += "<hr>"
+	for(var/slot in signature_labels)
+		var/list/signature = form_signatures[slot]
+		var/display = signature ? "<i>[html_encode(signature["name"])]</i>" : "_____"
+		if(include_field_links && !archive_id && !signature)
+			display = "<a href='?src=[REF(src)];document_sign=[slot]'>Sign</a>"
+		output += "<b>[signature_labels[slot]]:</b> [display]<br>"
+	return output.Join("")
+
+/obj/item/paper/housing_document/proc/fields_complete()
+	var/list/form = get_form()
+	if(!form)
+		return FALSE
+	var/list/labels = form["fields"]
+	for(var/field in labels)
+		var/value = form_values[field]
+		if(!istext(value) || !length(trim(value)))
+			return FALSE
+	return TRUE
+
+/obj/item/paper/housing_document/proc/signatures_complete()
+	var/list/form = get_form()
+	if(!form)
+		return FALSE
+	var/list/labels = form["signatures"]
+	for(var/slot in labels)
+		var/list/signature = form_signatures[slot]
+		if(!islist(signature) || !signature["ckey"] || !signature["name"])
+			return FALSE
+	return TRUE
+
+/obj/item/paper/housing_document/proc/can_edit_document(mob/living/carbon/human/user)
+	return ishuman(user) && user.client && !archive_id && !QDELETED(src) && !trapped && !(resistance_flags & ON_FIRE) && (!seal_label || seal_broken) && user.canUseTopic(src, BE_CLOSE) && can_use_writer(user, get_writer_tool(user))
+
+/obj/item/paper/housing_document/Topic(href, href_list)
+	var/field = href_list["document_field"]
+	var/slot = href_list["document_sign"]
+	if(!field && !slot)
+		// Ordinary paper writing links must not change a registry form.
+		if(href_list["write"])
+			return
+		return ..()
+
+	var/mob/living/carbon/human/user = usr
+	if(!can_edit_document(user))
+		return
+	var/list/form = get_form()
+	if(!form)
+		return
+	var/revision = document_revision
+	if(field)
+		var/list/labels = form["fields"]
+		if(!(field in labels) || length(form_signatures))
+			return
+		var/value
+		if(field == "property_id")
+			var/list/properties = list()
+			for(var/property_id in SShousing.property_records)
+				properties += property_id
+			if(!length(properties))
+				to_chat(user, span_warning("There are no properties in the registry."))
+				return
+			value = input(user, "Which property?", labels[field]) as null|anything in properties
+		else
+			value = input(user, "What should I write?", labels[field], form_values[field]) as text|null
+			if(istext(value))
+				value = trim(copytext(value, 1, 257))
+		if(!value || !can_edit_document(user) || revision != document_revision || length(form_signatures))
+			return
+		form_values[field] = value
+		log_paper("[key_name(user)] filled [form_id] field [field]: [value]")
+	else
+		var/list/labels = form["signatures"]
+		if(!(slot in labels) || form_signatures[slot])
+			return
+		if(!fields_complete())
+			to_chat(user, span_warning("Finish filling out the form before signing it."))
+			return
+		if(slot == "landwarden" && !experimental_housing_document_official(user))
+			to_chat(user, span_warning("Only the Landwarden may sign here."))
+			return
+		for(var/other_slot in form_signatures)
+			var/list/other = form_signatures[other_slot]
+			if(other["ckey"] == user.ckey)
+				to_chat(user, span_warning("I have already signed this document."))
+				return
+		if(alert(user, "Sign as [labels[slot]]? The written terms cannot be changed after signing.", "Sign document", "Sign", "Cancel") != "Sign")
+			return
+		if(!can_edit_document(user) || revision != document_revision || form_signatures[slot] || (slot == "landwarden" && !experimental_housing_document_official(user)))
+			return
+		form_signatures[slot] = list("name" = user.real_name, "ckey" = user.ckey, "signed_at" = world.realtime)
+		log_paper("[key_name(user)] signed [form_id] as [slot].")
+	document_revision++
+	LAZYOR(writer_ckeys, user.ckey)
+	refresh_document()
+	playsound(src, 'sound/items/write.ogg', 100, FALSE)
+	format_browse(build_read_info(TRUE), user)
+
+/obj/item/paper/housing_document/attackby(obj/item/P, mob/living/carbon/human/user, params)
+	if(istype(P, /obj/item/natural/feather) || istype(P, /obj/item/natural/thorn))
+		if(archive_id)
+			to_chat(user, span_warning("This is an archived copy. It cannot be amended."))
+		else if(can_edit_document(user))
+			format_browse(build_read_info(TRUE), user)
+		return
+	return ..()
+
+/obj/item/paper/housing_document/open_writer_panel(mob/living/carbon/human/user, obj/item/P)
+	return FALSE
+
+/obj/item/paper/housing_document/ui_act(action, list/params, datum/tgui/ui, datum/ui_state/state)
+	return FALSE
+
+/obj/item/paper/housing_document/clearpaper()
+	..()
+	// A washed or otherwise cleared form is no longer an official document.
+	form_id = null
+	form_values.Cut()
+	form_signatures.Cut()
+	document_revision++
+	update_icon_state()
+
+/datum/controller/subsystem/housing
+	var/list/housing_documents = list()
+	var/next_housing_document_id = 1
+
+/datum/controller/subsystem/housing/proc/get_housing_document(document_id)
+	return housing_documents[uppertext(document_id)]
+
+/datum/controller/subsystem/housing/proc/valid_housing_document(list/record)
+	if(!islist(record) || record["version"] != EXP_HOUSING_DOCUMENT_VERSION)
+		return FALSE
+	var/list/forms = experimental_housing_document_forms()
+	if(!istext(record["form"]))
+		return FALSE
+	var/list/form = forms[record["form"]]
+	var/list/values = record["fields"]
+	var/list/signatures = record["signatures"]
+	var/list/filer = record["filed_by"]
+	if(!islist(form) || !islist(values) || !islist(signatures) || !islist(filer))
+		return FALSE
+	if(!istext(record["id"]) || !isnum(record["filed_at"]) || !istext(filer["name"]) || !istext(filer["ckey"]))
+		return FALSE
+	var/list/fields = form["fields"]
+	for(var/field in fields)
+		if(!istext(values[field]) || !length(trim(values[field])))
+			return FALSE
+	var/list/slots = form["signatures"]
+	for(var/slot in slots)
+		var/list/signature = signatures[slot]
+		if(!islist(signature) || !istext(signature["name"]) || !length(signature["name"]) || !istext(signature["ckey"]) || !length(signature["ckey"]))
+			return FALSE
+	return TRUE
+
+/datum/controller/subsystem/housing/proc/load_housing_documents()
+	for(var/file_name in flist(EXP_HOUSING_DOCUMENT_DIRECTORY))
+		CHECK_TICK
+		if(copytext(file_name, -5) != ".json" || copytext(file_name, 1, 2) != "D")
+			continue
+		var/document_id = copytext(file_name, 1, -5)
+		var/number = text2num(copytext(document_id, 2))
+		if(!number || number < 1 || number != round(number) || document_id != "D[number]")
+			continue
+		// Even a damaged archive file must not have its number reused.
+		next_housing_document_id = max(next_housing_document_id, number + 1)
+		var/list/record = safe_json_decode(file2text("[EXP_HOUSING_DOCUMENT_DIRECTORY][file_name]"))
+		if(!valid_housing_document(record) || record["id"] != document_id)
+			log_world("EXPERIMENTAL HOUSING: Could not load document '[document_id]'.")
+			continue
+		housing_documents[document_id] = record
+	log_world("EXPERIMENTAL HOUSING: Loaded [length(housing_documents)] archived document\s.")
+
+/datum/controller/subsystem/housing/proc/file_housing_document(obj/item/paper/housing_document/document, mob/living/user)
+	if(!experimental_housing_document_official(user) || QDELETED(document) || document.archive_id || !user.is_holding(document))
+		return null
+	if(!document.fields_complete() || !document.signatures_complete())
+		to_chat(user, span_warning("All fields and signatures must be completed before filing."))
+		return null
+	var/property_id = document.form_values["property_id"]
+	if(property_id && !get_property_record(property_id))
+		to_chat(user, span_warning("That property is not registered."))
+		return null
+
+	var/document_id = "D[next_housing_document_id]"
+	var/path = "[EXP_HOUSING_DOCUMENT_DIRECTORY][document_id].json"
+	while(fexists(path) || housing_documents[document_id])
+		next_housing_document_id++
+		document_id = "D[next_housing_document_id]"
+		path = "[EXP_HOUSING_DOCUMENT_DIRECTORY][document_id].json"
+
+	var/list/record = list(
+		"id" = document_id,
+		"version" = EXP_HOUSING_DOCUMENT_VERSION,
+		"form" = document.form_id,
+		"fields" = document.form_values.Copy(),
+		"signatures" = document.form_signatures.Copy(),
+		"filed_by" = list("name" = user.real_name, "ckey" = user.ckey),
+		"filed_at" = world.realtime
+	)
+	if(!valid_housing_document(record))
+		return null
+	var/temp_path = "[path].tmp"
+	if(fexists(temp_path))
+		fdel(temp_path)
+	if(!text2file(json_encode(record), temp_path))
+		return null
+	var/list/saved = safe_json_decode(file2text(temp_path))
+	if(!valid_housing_document(saved) || saved["id"] != document_id || !fcopy(temp_path, path))
+		fdel(temp_path)
+		// No existing record can have this ID.
+		if(fexists(path))
+			fdel(path)
+		return null
+	fdel(temp_path)
+
+	next_housing_document_id++
+	housing_documents[document_id] = saved
+	log_game("EXPERIMENTAL HOUSING: [key_name(user)] filed [document.form_id] ([document_id]), property '[property_id]'.")
+	qdel(document)
+	return document_id
+
+#undef EXP_HOUSING_DOCUMENT_DIRECTORY
+#undef EXP_HOUSING_DOCUMENT_VERSION

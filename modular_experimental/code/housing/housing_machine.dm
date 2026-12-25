@@ -27,6 +27,8 @@
 /obj/structure/roguemachine/experimental_housing/execute_terminal_command(datum/browser/experimental_terminal/popup, command, list/arguments)
 	if(..())
 		return TRUE
+	if(execute_document_command(popup, command, arguments))
+		return TRUE
 	switch(command)
 		if("HELP", "LIST")
 			if(length(arguments))
@@ -41,7 +43,7 @@
 
 	switch(command)
 		if("HELP")
-			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
+			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nFORMS\nPRINT <form>\nARCHIVE \[page\]\nFILES <property_id> \[page\]\nRECORD <document_id>\nCOPY <document_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
 		if("LIST")
 			var/list/properties = SShousing.get_property_management_data(popup.user)
 			if(!length(properties))
@@ -69,3 +71,132 @@
 			else
 				popup.add_history("KEY REQUEST DENIED.")
 	return TRUE
+
+
+/obj/structure/roguemachine/experimental_housing/attackby(obj/item/I, mob/living/user, params)
+	if(!istype(I, /obj/item/paper/housing_document))
+		return ..()
+	var/obj/item/paper/housing_document/document = I
+	if(!experimental_housing_document_official(user) || !user.canUseTopic(src, BE_CLOSE))
+		to_chat(user, span_warning("Only the Landwarden may file documents."))
+		return
+	if(document.archive_id)
+		to_chat(user, span_warning("This document is already in the archive."))
+		return
+	if(document.mailer || document.trapped || (document.resistance_flags & ON_FIRE))
+		to_chat(user, span_warning("This document cannot be filed in its current state."))
+		return
+	var/document_id = SShousing.file_housing_document(document, user)
+	if(!document_id)
+		to_chat(user, span_warning("The registry could not accept this document."))
+		return
+	user.visible_message(span_notice("[user] files a document into [src]."), span_notice("Document [document_id] filed."))
+
+/obj/structure/roguemachine/experimental_housing/proc/print_housing_document(mob/living/user, form_id, list/record)
+	var/obj/item/paper/housing_document/document = new(get_turf(src))
+	if(!document.set_form(form_id, record))
+		qdel(document)
+		return FALSE
+	user.put_in_hands(document)
+	return TRUE
+
+/obj/structure/roguemachine/experimental_housing/proc/execute_document_command(datum/browser/experimental_terminal/popup, command, list/arguments)
+	if(!(command in list("FORMS", "PRINT", "ARCHIVE", "FILES", "RECORD", "COPY")))
+		return FALSE
+	if(!experimental_housing_document_official(popup.user))
+		popup.add_history("ACCESS DENIED. LANDWARDEN ONLY.")
+		return TRUE
+	var/list/forms = experimental_housing_document_forms()
+	switch(command)
+		if("FORMS")
+			if(length(arguments))
+				popup.invalid_syntax("FORMS")
+				return TRUE
+			var/list/output = list("AVAILABLE FORMS:")
+			for(var/form_id in forms)
+				var/list/form = forms[form_id]
+				output += "[uppertext(form_id)] - [form["title"]]"
+			popup.add_history(output.Join("\n"))
+		if("PRINT")
+			if(length(arguments) != 1)
+				popup.invalid_syntax("PRINT <form>")
+				return TRUE
+			var/form_id = lowertext(arguments[1])
+			if(!forms[form_id])
+				popup.add_history("FORM NOT FOUND. TYPE FORMS.")
+				return TRUE
+			if(print_housing_document(popup.user, form_id))
+				popup.add_history("FORM PRINTED. FILL AND SIGN THE PARCHMENT, THEN USE IT ON THE REGISTRY TO FILE.")
+		if("ARCHIVE", "FILES")
+			var/property_id
+			var/page = 1
+			if(command == "FILES")
+				if(length(arguments) < 1 || length(arguments) > 2)
+					popup.invalid_syntax("FILES <property_id> \[page\]")
+					return TRUE
+				property_id = arguments[1]
+				if(length(arguments) == 2)
+					page = text2num(arguments[2])
+			else
+				if(length(arguments) > 1)
+					popup.invalid_syntax("ARCHIVE \[page\]")
+					return TRUE
+				if(length(arguments))
+					page = text2num(arguments[1])
+			if(!isnum(page) || page < 1 || page != round(page))
+				popup.add_history("INVALID PAGE.")
+				return TRUE
+			show_housing_archive(popup, property_id, page)
+		if("RECORD", "COPY")
+			if(length(arguments) != 1)
+				popup.invalid_syntax("[command] <document_id>")
+				return TRUE
+			var/list/record = SShousing.get_housing_document(arguments[1])
+			if(!record)
+				popup.add_history("DOCUMENT NOT FOUND.")
+				return TRUE
+			if(command == "COPY")
+				if(print_housing_document(popup.user, record["form"], record))
+					popup.add_history("CERTIFIED COPY PRINTED.")
+			else
+				var/list/form = forms[record["form"]]
+				var/list/labels = form["fields"]
+				var/list/values = record["fields"]
+				var/list/signature_labels = form["signatures"]
+				var/list/signatures = record["signatures"]
+				var/list/filer = record["filed_by"]
+				var/list/output = list("[record["id"]] - [form["title"]]", "FILED BY [filer["name"]] ON [time2text(record["filed_at"], "YYYY-MM-DD")]")
+				for(var/field in labels)
+					output += "[labels[field]]: [values[field]]"
+				for(var/slot in signature_labels)
+					var/list/signature = signatures[slot]
+					output += "[signature_labels[slot]] (signed): [signature["name"]]"
+				popup.add_history(output.Join("\n"))
+	return TRUE
+
+/obj/structure/roguemachine/experimental_housing/proc/show_housing_archive(datum/browser/experimental_terminal/popup, property_id, page)
+	var/list/forms = experimental_housing_document_forms()
+	var/list/matches = list()
+	for(var/document_id in SShousing.housing_documents)
+		var/list/record = SShousing.housing_documents[document_id]
+		var/list/values = record["fields"]
+		if(property_id && values["property_id"] != property_id)
+			continue
+		matches += document_id
+	if(!length(matches))
+		popup.add_history("NO FILED DOCUMENTS.")
+		return
+	var/page_size = 12
+	var/pages = max(1, CEILING(length(matches) / page_size, 1))
+	if(page > pages)
+		popup.add_history("PAGE NOT FOUND. [pages] PAGE(S) AVAILABLE.")
+		return
+	var/list/output = list("ARCHIVE - PAGE [page] OF [pages]")
+	var/start = length(matches) - (page - 1) * page_size
+	for(var/i = start; i > max(0, start - page_size); i--)
+		var/list/record = SShousing.housing_documents[matches[i]]
+		var/list/form = forms[record["form"]]
+		var/list/values = record["fields"]
+		var/property = values["property_id"] || "-"
+		output += "[record["id"]] - [form["title"]] - [property]"
+	popup.add_history(output.Join("\n"))

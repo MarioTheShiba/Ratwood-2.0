@@ -23,6 +23,7 @@ SUBSYSTEM_DEF(housing)
 		log_property_bounds(property_id)
 
 	load_property_records()
+	load_housing_documents()
 	load_persistent_properties()
 
 	for(var/obj/structure/mineral_door/wood/experimental_property/door as anything in pending_property_doors)
