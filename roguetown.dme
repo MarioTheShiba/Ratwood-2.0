@@ -3879,6 +3879,7 @@
 #include "modular_experimental\code\housing\housing_mortgage.dm"
 #include "modular_experimental\code\housing\housing_counter.dm"
 #include "modular_experimental\code\housing\property_region.dm"
+#include "modular_experimental\code\housing\housing_retainer.dm"
 #include "modular_experimental\code\mapping\experimental_greybox.dm"
 #include "modular_experimental\code\jobs\landwarden.dm"
 #include "interface\skin.dmf"
