@@ -125,6 +125,9 @@
 	var/retainer_fatigue = 0
 	var/retainer_rest_until = 0
 	var/obj/structure/bed/retainer_rest_bed
+	var/turf/retainer_rest_turf
+	var/list/retainer_rest_equipment
+	var/retainer_recover_until = 0
 	var/next_retainer_needs = 0
 	var/next_retainer_banter = 0
 	var/next_retainer_path = 0
@@ -332,6 +335,7 @@
 	retainer_sync_holder()
 	if(QDELETED(src) || !retainer_ready || retainer_rest_until)
 		return
+	retainer_recover_rest_gear()
 	if(mode == NPC_AI_HUNT && (!retainer_valid_target(target, retainer_defending_self) || (!retainer_defending_self && !retainer_is_intruder(target))))
 		back_to_idle()
 	. = ..()
@@ -704,11 +708,10 @@
 		retainer_watch_entry = FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_track_issued_kit()
-	if(!retainer_contract_id)
-		return
 	var/list/kit = experimental_retainer_kit()
 	var/list/equipment = get_equipped_items(TRUE) + held_items
-	for(var/slot in retainer_kit)
+	var/list/slots = islist(retainer_kit) ? retainer_kit : kit
+	for(var/slot in slots)
 		for(var/obj/item/I in equipment)
 			if(I.type == kit[slot])
 				retainer_issued_equipment[slot] = I
@@ -718,7 +721,9 @@
 	var/list/remaining = list()
 	for(var/slot in retainer_issued_equipment)
 		var/obj/item/I = retainer_issued_equipment[slot]
-		if(I && !QDELETED(I) && I.loc == src)
+		if(!I || QDELETED(I))
+			continue
+		if(I.loc == src || (retainer_rest_equipment && (I in retainer_rest_equipment) && I.loc == retainer_rest_turf && retainer_contains(retainer_rest_turf) && !I.experimental_can_persist_in_property()))
 			remaining += slot
 	return remaining
 
@@ -751,9 +756,28 @@
 	return ..()
 
 /mob/living/carbon/human/species/human/northern/household_guard/Move(NewLoc, direct)
-	if(ai_currently_active && !client && retainer_ready && !retainer_contains(get_turf(NewLoc)))
-		return FALSE
+	if(ai_currently_active && !client && retainer_ready)
+		var/turf/destination = get_turf(NewLoc)
+		if(!retainer_contains(destination))
+			return FALSE
+		if(isturf(NewLoc) && get_dist(src, destination) == 1 && (mobility_flags & MOBILITY_MOVE) && !IsDeadOrIncap() && !is_move_blocked_by_grab())
+			for(var/obj/structure/mineral_door/wood/experimental_property/D in destination)
+				if(D.density)
+					D.retainer_open_for(src)
 	return ..()
+
+// Do not arm ourselves with somebody else's belongings when disarmed.
+/mob/living/carbon/human/species/human/northern/household_guard/equip_item(obj/item/I)
+	if(!I || QDELETED(I))
+		return FALSE
+	if(I.loc == src)
+		return TRUE
+	if(!isturf(I.loc) || !retainer_contains(get_turf(I)) || (get_turf(src) != I.loc && !Adjacent(I)))
+		return FALSE
+	for(var/slot in retainer_issued_equipment)
+		if(retainer_issued_equipment[slot] == I)
+			return ..()
+	return FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/npc_try_jump(force = FALSE)
 	return FALSE
@@ -782,6 +806,8 @@
 		if(mode != NPC_AI_SLEEP || retainer_rest_until)
 			retainer_update_rest()
 	. = ..()
+	if(!client && retainer_ready && retainer_rest_equipment && !retainer_rest_until)
+		retainer_recover_rest_gear()
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_update_rest()
 	var/elapsed = max(0, world.time - retainer_last_rest_check)
@@ -804,6 +830,37 @@
 	retainer_rest_until = 0
 	retainer_rest_bed = null
 	SetSleeping(0)
+	retainer_recover_until = world.time + 8 SECONDS
+	retainer_recover_rest_gear()
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_recover_rest_gear()
+	if(!retainer_rest_equipment || retainer_rest_until || IsSleeping() || stat == DEAD)
+		return
+	var/waiting = FALSE
+	var/missing = FALSE
+	for(var/i in 1 to length(retainer_rest_equipment))
+		var/obj/item/I = retainer_rest_equipment[i]
+		if(isnull(I))
+			continue
+		if(!QDELETED(I) && I.loc == src)
+			continue
+		if(QDELETED(I) || I.loc != retainer_rest_turf || !retainer_contains(retainer_rest_turf) || !retainer_contains(get_turf(src)) || (get_turf(src) != retainer_rest_turf && !Adjacent(I)))
+			missing = TRUE
+			continue
+		if(!IsDeadOrIncap() && (mobility_flags & MOBILITY_PICKUP) && !I.anchored && put_in_hand(I, i))
+			visible_message(span_notice("[src] picks up [I]."))
+			continue
+		if(world.time < retainer_recover_until)
+			waiting = TRUE
+		else
+			missing = TRUE
+	if(waiting)
+		return
+	retainer_rest_equipment = null
+	retainer_rest_turf = null
+	retainer_recover_until = 0
+	if(missing)
+		retainer_answer("rest_gear_missing")
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_bed_free(obj/structure/bed/B)
 	if(!B || QDELETED(B) || !retainer_contains(get_turf(B)) || length(B.buckled_mobs))
@@ -901,7 +958,14 @@
 			return FALSE
 		if(get_turf(src) != get_turf(B))
 			step_towards(src, B)
-		if(get_turf(src) != get_turf(B) || !retainer_bed_free(B) || !B.buckle_mob(src))
+		if(get_turf(src) != get_turf(B) || !retainer_bed_free(B))
+			return FALSE
+		// Buckling or falling asleep can drop the contents of both hands.
+		retainer_rest_equipment = held_items.Copy()
+		retainer_rest_turf = get_turf(B)
+		if(!B.buckle_mob(src))
+			retainer_rest_equipment = null
+			retainer_rest_turf = null
 			return FALSE
 		visible_message(span_notice("[src] lies down for a while."))
 		retainer_rest_bed = B
@@ -948,6 +1012,9 @@
 /mob/living/carbon/human/species/human/northern/household_guard/npc_idle()
 	cmode = FALSE
 	wander = FALSE
+	if(retainer_rest_equipment)
+		// Give ourselves a chance to stand and collect our kit before leaving the bed.
+		return
 	if(retainer_errand)
 		if(retainer_do_errand())
 			return

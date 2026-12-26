@@ -3,6 +3,9 @@
 	locked = TRUE
 
 	var/property_id = null
+	var/retainer_door_pending = FALSE
+	var/retainer_door_relock = FALSE
+	var/retainer_door_lockhash
 
 
 /obj/structure/mineral_door/wood/experimental_property/Initialize(mapload)
@@ -70,3 +73,69 @@
 				break
 			if(!occupied)
 				door.force_closed()
+
+/obj/structure/mineral_door/wood/experimental_property/proc/retainer_has_access(mob/living/carbon/human/species/human/northern/household_guard/G)
+	if(!istype(G) || QDELETED(G) || G.client || !G.retainer_ready || !G.retainer_holder || G.retainer_property_id != property_id)
+		return FALSE
+	if(G.handcuffed || G.has_status_effect(/datum/status_effect/debuff/zizo_knock) || !anchored || brokenstate || (locked && (!keylock || lockbroken)))
+		return FALSE
+	if(!G.retainer_contains(get_turf(src)) || !G.retainer_contains(get_turf(G)))
+		return FALSE
+	var/datum/experimental_property_record/record = SShousing.get_property_record(property_id)
+	return record?.holder_id == G.retainer_holder && lockhash && lockhash == SShousing.get_property_lockhash(property_id)
+
+/obj/structure/mineral_door/wood/experimental_property/CanAStarPass(ID, to_dir, datum/caller)
+	if(retainer_has_access(caller))
+		return TRUE
+	return ..()
+
+/obj/structure/mineral_door/wood/experimental_property/Bumped(atom/movable/AM)
+	if(retainer_open_for(AM))
+		return
+	return ..()
+
+/obj/structure/mineral_door/wood/experimental_property/proc/retainer_open_for(mob/living/carbon/human/species/human/northern/household_guard/G)
+	if(!retainer_has_access(G) || G.IsDeadOrIncap() || !(G.mobility_flags & MOBILITY_MOVE) || !Adjacent(G))
+		return FALSE
+	if(door_opened || isSwitchingStates || !density)
+		return FALSE
+	if(!retainer_door_pending)
+		retainer_door_relock = locked
+		retainer_door_lockhash = lockhash
+	if(locked)
+		lock_toggle(G)
+	if(locked)
+		return FALSE
+	playsound(src, openSound, 100)
+	force_open()
+	add_forensic_action(G, "opened", routine = TRUE)
+	if(!retainer_door_pending)
+		retainer_door_pending = TRUE
+		addtimer(CALLBACK(src, PROC_REF(retainer_shut_after_passage)), 2 SECONDS)
+	return TRUE
+
+/obj/structure/mineral_door/wood/experimental_property/proc/retainer_shut_after_passage()
+	if(!retainer_door_pending)
+		return
+	if(!anchored || brokenstate)
+		retainer_door_pending = FALSE
+		retainer_door_relock = FALSE
+		retainer_door_lockhash = null
+		return
+	if(retainer_door_lockhash != lockhash)
+		retainer_door_relock = FALSE // The lease was rekeyed while we were passing through.
+	if(isSwitchingStates)
+		addtimer(CALLBACK(src, PROC_REF(retainer_shut_after_passage)), 1 SECONDS)
+		return
+	if(door_opened)
+		for(var/mob/living/L in get_turf(src))
+			addtimer(CALLBACK(src, PROC_REF(retainer_shut_after_passage)), 1 SECONDS)
+			return
+		playsound(src, closeSound, 100)
+		force_closed()
+	if(retainer_door_relock && !locked && keylock && !lockbroken)
+		locked = TRUE
+		playsound(src, locksound, 100)
+	retainer_door_pending = FALSE
+	retainer_door_relock = FALSE
+	retainer_door_lockhash = null

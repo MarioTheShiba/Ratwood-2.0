@@ -254,5 +254,10 @@
 		"As you wish. Farewell.",
 		"Very well. May your hearth stay warm.",
 		"Then our agreement is at an end."
+	],
+	"rest_gear_missing": [
+		"Where's my kit gone?",
+		"Something's missing. I left it by the bed.",
+		"Someone's been at my things."
 	]
 }
