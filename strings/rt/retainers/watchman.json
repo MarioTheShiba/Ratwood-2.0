@@ -145,5 +145,12 @@
 		"Out! Last warning!",
 		"You've had your chance.",
 		"Off the grounds!"
+	],
+	"self_defense": [
+		"Hands off!",
+		"That's enough out of you!",
+		"Back away!",
+		"You'd best stop that!",
+		"I'll not stand here and be struck."
 	]
 }
