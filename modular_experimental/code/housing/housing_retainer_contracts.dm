@@ -354,6 +354,12 @@
 	log_game("EXPERIMENTAL HOUSING: Retainer [contract["name"]] ([contract_id]) [reason] at '[property_id]'.")
 	return TRUE
 
+/datum/controller/subsystem/housing/proc/snapshot_roundend_retainers()
+	for(var/contract_id in live_retainers)
+		var/mob/living/carbon/human/species/human/northern/household_guard/G = live_retainers[contract_id]
+		if(G && !QDELETED(G) && G.stat != DEAD && G.retainer_ready && G.retainer_outfit_ready)
+			G.retainer_snapshot_roundend()
+
 /datum/controller/subsystem/housing/proc/save_housing_retainers()
 	for(var/contract_id in live_retainers.Copy())
 		var/mob/living/carbon/human/species/human/northern/household_guard/G = live_retainers[contract_id]

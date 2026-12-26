@@ -132,6 +132,8 @@
 	var/turf/retainer_rest_turf
 	var/list/retainer_rest_equipment
 	var/retainer_recover_until = 0
+	var/list/retainer_roundend_equipment
+	var/turf/retainer_roundend_turf
 	var/next_retainer_needs = 0
 	var/next_retainer_banter = 0
 	var/next_retainer_path = 0
@@ -280,6 +282,7 @@
 	if(target == L)
 		retainer_defending_self = self_defense
 		cmode = TRUE
+		retainer_draw_weapons()
 		if(new_attacker && self_defense && !is_owner_attack && world.time >= next_retainer_aggro_banter)
 			next_retainer_aggro_banter = world.time + 8 SECONDS
 			retainer_answer("self_defense")
@@ -344,6 +347,8 @@
 	retainer_recover_rest_gear()
 	if(mode == NPC_AI_HUNT && (!retainer_valid_target(target, retainer_defending_self) || (!retainer_defending_self && !retainer_is_intruder(target))))
 		back_to_idle()
+	if(mode == NPC_AI_HUNT)
+		retainer_draw_weapons()
 	. = ..()
 	if(mode == NPC_AI_IDLE)
 		cmode = FALSE
@@ -724,13 +729,25 @@
 				retainer_issued_equipment[slot] = I
 				break
 
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_snapshot_roundend()
+	retainer_roundend_turf = get_turf(src)
+	retainer_roundend_equipment = list()
+	for(var/obj/item/I in held_items)
+		if(I.loc == src && !QDELETED(I))
+			retainer_roundend_equipment += I
+
+// Game over stuns everyone. Only count the actual items held at that moment,
+// still on the same turf when we save, never gear lost earlier in the round.
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_roundend_dropped(obj/item/I)
+	return I && !QDELETED(I) && retainer_roundend_turf && (I in retainer_roundend_equipment) && I.loc == retainer_roundend_turf && !I.experimental_can_persist_in_property()
+
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_current_kit()
 	var/list/remaining = list()
 	for(var/slot in retainer_issued_equipment)
 		var/obj/item/I = retainer_issued_equipment[slot]
-		if(!I || QDELETED(I))
+		if(!I || QDELETED(I) || I.obj_destroyed)
 			continue
-		if(I.loc == src || (retainer_rest_equipment && (I in retainer_rest_equipment) && I.loc == retainer_rest_turf && retainer_contains(retainer_rest_turf) && !I.experimental_can_persist_in_property()))
+		if(I.loc == src || retainer_roundend_dropped(I) || (retainer_rest_equipment && (I in retainer_rest_equipment) && I.loc == retainer_rest_turf && retainer_contains(retainer_rest_turf) && !I.experimental_can_persist_in_property()))
 			remaining += slot
 	return remaining
 
@@ -839,6 +856,8 @@
 	SetSleeping(0)
 	retainer_recover_until = world.time + 8 SECONDS
 	retainer_recover_rest_gear()
+	if(!retainer_rest_equipment)
+		retainer_draw_weapons()
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_recover_rest_gear()
 	if(!retainer_rest_equipment || retainer_rest_until || IsSleeping() || stat == DEAD)
@@ -950,6 +969,7 @@
 		retainer_errand = null
 		clear_path()
 		return FALSE
+	retainer_holster_weapons()
 	if(!Adjacent(retainer_errand) && get_turf(src) != get_turf(retainer_errand))
 		if(!length(myPath))
 			if(!start_pathing_to(retainer_errand))
@@ -1036,6 +1056,7 @@
 			retainer_errand = retainer_find_bed()
 		if(retainer_errand && retainer_do_errand())
 			return
+	retainer_draw_weapons()
 	if(retainer_post && get_turf(src) != retainer_post && !length(myPath) && (mobility_flags & MOBILITY_MOVE))
 		if(Adjacent(retainer_post))
 			step_towards(src, retainer_post)
@@ -1209,6 +1230,51 @@
 		return get_item_for_held_index(-slot_id)
 	return get_item_by_slot(slot_id)
 
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_tracked_weapon(slot)
+	if(slot != "r_hand" && slot != "l_hand")
+		return null
+	var/obj/item/I = retainer_donated_equipment[slot]
+	if(!I)
+		I = retainer_issued_equipment[slot]
+	if(I && !QDELETED(I) && !I.obj_destroyed && I.loc == src)
+		return I
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_holstered_weapon(slot)
+	var/obj/item/I = retainer_tracked_weapon(slot)
+	if(!I)
+		return null
+	var/static/list/holster_slots = list(SLOT_BACK_R, SLOT_BACK_L, SLOT_BELT_R, SLOT_BELT_L)
+	for(var/slot_id in holster_slots)
+		if(get_item_by_slot(slot_id) == I)
+			return I
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_holster_weapons()
+	if(retainer_gear_busy || IsDeadOrIncap() || !(mobility_flags & MOBILITY_PICKUP))
+		return
+	var/static/list/right_slots = list(SLOT_BACK_R, SLOT_BACK_L, SLOT_BELT_R, SLOT_BELT_L)
+	var/static/list/left_slots = list(SLOT_BELT_L, SLOT_BELT_R, SLOT_BACK_L, SLOT_BACK_R)
+	for(var/slot in list("r_hand", "l_hand"))
+		var/obj/item/I = retainer_tracked_weapon(slot)
+		if(!I || !get_held_index_of_item(I) || HAS_TRAIT(I, TRAIT_NODROP) || HAS_TRAIT(I, TRAIT_NO_SELF_UNEQUIP))
+			continue
+		var/list/holster_slots = slot == "r_hand" ? right_slots : left_slots
+		for(var/slot_id in holster_slots)
+			if(get_item_by_slot(slot_id))
+				continue
+			if(equip_to_slot_if_possible(I, slot_id, FALSE, TRUE, TRUE, TRUE) && get_item_by_slot(slot_id) == I)
+				update_inv_hands()
+				visible_message(span_notice("[src] puts away [I]."))
+				break
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_draw_weapons()
+	if(retainer_gear_busy || IsDeadOrIncap() || !(mobility_flags & MOBILITY_PICKUP))
+		return
+	for(var/slot in list("r_hand", "l_hand"))
+		var/obj/item/I = retainer_holstered_weapon(slot)
+		var/hand = slot == "r_hand" ? 2 : 1
+		if(I && !get_item_for_held_index(hand) && putItemFromInventoryInHandIfPossible(I, hand))
+			visible_message(span_notice("[src] draws [I]."))
+
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_equip_in_slot(obj/item/I, slot)
 	var/list/slots = experimental_retainer_equipment_slots()
 	var/slot_id = slots[slot]
@@ -1246,6 +1312,11 @@
 		if(!experimental_retainer_valid_equipment(slot, experimental_retainer_serialize_equipment(I)))
 			continue
 		var/obj/item/old = retainer_equipment_at(slot)
+		var/obj/item/holstered = retainer_holstered_weapon(slot)
+		if(holstered)
+			if(old)
+				continue
+			old = holstered
 		if(old && value <= experimental_retainer_equipment_value(old))
 			continue
 		upgrade = TRUE
@@ -1367,9 +1438,9 @@
 		var/obj/item/I = retainer_donated_equipment[slot]
 		if(!I || QDELETED(I) || I.obj_destroyed)
 			continue
-		var/on_guard = retainer_equipment_at(slot) == I && I.loc == src
+		var/on_guard = I.loc == src && (retainer_equipment_at(slot) == I || retainer_holstered_weapon(slot) == I)
 		var/by_bed = retainer_rest_equipment && (I in retainer_rest_equipment) && I.loc == retainer_rest_turf && retainer_contains(retainer_rest_turf) && !I.experimental_can_persist_in_property()
-		if(!on_guard && !by_bed)
+		if(!on_guard && !by_bed && !retainer_roundend_dropped(I))
 			continue
 		// Save the physical item, not transient enchantments or items placed in its pockets later.
 		if(I.craft_blocked || (I.item_flags & (ABSTRACT|DROPDEL)) || I.GetComponent(/datum/component/conjured_item))

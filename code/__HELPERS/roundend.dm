@@ -156,6 +156,7 @@
 	add_roundplayed(key_list)
 	update_god_rankings()
 
+	SShousing.snapshot_roundend_retainers()
 	for(var/mob/M in GLOB.mob_list)
 		M.do_game_over()
 
