@@ -82,6 +82,7 @@
 	beltr = /obj/item/storage/belt/rogue/pouch/coins/mid
 	backr = /obj/item/storage/backpack/rogue/satchel
 	backpack_contents = list(
+		/obj/item/paper/landwarden_credentials = 1,
 		/obj/item/natural/feather = 1,
 		/obj/item/paper = 5,
 	)

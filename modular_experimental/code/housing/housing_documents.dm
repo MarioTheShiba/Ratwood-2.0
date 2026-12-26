@@ -80,8 +80,78 @@
 	)
 	return forms
 
-/proc/experimental_housing_document_official(mob/user)
+/proc/experimental_housing_is_landwarden(mob/user)
 	return ishuman(user) && user.client && (user.mind?.assigned_role == "Landwarden" || istype(user.mind?.assigned_role, /datum/job/roguetown/landwarden))
+
+/proc/experimental_housing_document_official(mob/user)
+	if(!ishuman(user) || !SShousing)
+		return FALSE
+	var/mob/living/carbon/human/H = user
+	return SShousing.has_registry_login(H)
+
+/mob/living/carbon/human
+	var/housing_registry_login_until = 0
+	var/client/housing_registry_login_client
+	var/datum/mind/housing_registry_login_mind
+	var/next_housing_registry_login = 0
+
+/datum/controller/subsystem/housing
+	var/registry_password
+
+/datum/controller/subsystem/housing/proc/get_registry_password()
+	if(!registry_password)
+		registry_password = "CROWN-[rand(100000, 999999)]"
+	return registry_password
+
+/datum/controller/subsystem/housing/proc/authenticate_registry(mob/user, user_id, password)
+	if(!ishuman(user) || !user.client || !user.mind || user.stat == DEAD)
+		return FALSE
+	var/mob/living/carbon/human/H = user
+	if(world.time < H.next_housing_registry_login)
+		return FALSE
+	H.next_housing_registry_login = world.time + 3 SECONDS
+	clear_registry_login(H)
+	if(uppertext(user_id) != "LANDWARDEN" || uppertext(password) != get_registry_password())
+		return FALSE
+	H.housing_registry_login_client = H.client
+	H.housing_registry_login_mind = H.mind
+	H.housing_registry_login_until = world.time + 5 MINUTES
+	RegisterSignal(H, list(COMSIG_MOB_LOGOUT, COMSIG_LIVING_PRE_DEATH), PROC_REF(on_registry_login_lost))
+	log_game("EXPERIMENTAL HOUSING: [key_name(H)] authenticated at the land registry.")
+	return TRUE
+
+/datum/controller/subsystem/housing/proc/has_registry_login(mob/living/carbon/human/H)
+	if(!H.housing_registry_login_until)
+		return FALSE
+	if(!H.client || H.stat == DEAD || H.client != H.housing_registry_login_client || H.mind != H.housing_registry_login_mind || world.time >= H.housing_registry_login_until)
+		clear_registry_login(H)
+		return FALSE
+	H.housing_registry_login_until = world.time + 5 MINUTES
+	return TRUE
+
+/datum/controller/subsystem/housing/proc/clear_registry_login(mob/user)
+	if(!ishuman(user))
+		return FALSE
+	var/mob/living/carbon/human/H = user
+	if(!H.housing_registry_login_until)
+		return FALSE
+	H.housing_registry_login_until = 0
+	H.housing_registry_login_client = null
+	H.housing_registry_login_mind = null
+	UnregisterSignal(H, list(COMSIG_MOB_LOGOUT, COMSIG_LIVING_PRE_DEATH))
+	return TRUE
+
+/datum/controller/subsystem/housing/proc/on_registry_login_lost(mob/living/carbon/human/source)
+	SIGNAL_HANDLER
+	clear_registry_login(source)
+
+/obj/item/paper/landwarden_credentials
+	name = "registry credentials"
+	desc = "A confidential dispatch from the Crown's land office."
+
+/obj/item/paper/landwarden_credentials/Initialize(mapload)
+	info = "<b>From the Crown's Land Office</b><hr>To the appointed Landwarden,<br><br>The following credentials grant access to the land registry. Keep this parchment on thy person and out of the hands of others.<br><br><b>User ID:</b> LANDWARDEN<br><b>Password:</b> [SShousing.get_registry_password()]<br><br>At the registry, enter LOGIN and provide the above credentials. Enter LOGOUT when thy duties are concluded.<br><br>By order of Kingsfield."
+	return ..()
 
 // A form carries its own data. Never derive ownership or signatures from the paper's HTML.
 /obj/item/paper/housing_document
@@ -308,7 +378,7 @@
 			to_chat(user, span_warning("Finish filling out the form before signing it."))
 			return
 		if(slot == "landwarden" && !experimental_housing_document_official(user))
-			to_chat(user, span_warning("Only the Landwarden may sign here."))
+			to_chat(user, span_warning("I must log into the land registry before signing here."))
 			return
 		for(var/other_slot in form_signatures)
 			var/list/other = form_signatures[other_slot]

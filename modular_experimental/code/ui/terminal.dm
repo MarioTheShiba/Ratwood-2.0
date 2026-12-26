@@ -21,6 +21,7 @@
 
 
 /obj/structure/roguemachine/experimental_terminal
+	var/terminal_login_enabled = FALSE
 	var/terminal_title = "MUNICIPAL TERMINAL"
 	var/terminal_identity = "MUNICIPAL TERMINAL"
 	var/terminal_prompt = "C:\\>"
@@ -79,16 +80,26 @@
 		return TRUE
 	switch(command)
 		if("LOGIN")
+			if(!terminal_login_enabled)
+				popup.add_history("AUTHENTICATION UNAVAILABLE.")
+				return TRUE
 			popup.input_mode = EXPERIMENTAL_TERMINAL_USER_ID
 			popup.login_user_id = null
 		if("LOGOUT")
 			popup.reset_login()
-			popup.add_history("NO ACTIVE LOGIN.")
+			popup.add_history(logout_terminal(popup.user) ? "LOGGED OUT." : "NO ACTIVE LOGIN.")
 		if("CLS")
 			popup.command_history.Cut()
 		if("SHUTDOWN")
 			shutdown_terminal()
 	return TRUE
+
+
+/obj/structure/roguemachine/experimental_terminal/proc/authenticate_terminal(mob/user, user_id, password)
+	return FALSE
+
+/obj/structure/roguemachine/experimental_terminal/proc/logout_terminal(mob/user)
+	return FALSE
 
 
 /obj/structure/roguemachine/experimental_terminal/proc/start_terminal_boot()
@@ -316,8 +327,9 @@
 
 /datum/browser/experimental_terminal/proc/handle_terminal_input(text)
 	if(input_mode == EXPERIMENTAL_TERMINAL_PASSWORD)
+		var/authenticated = terminal.terminal_login_enabled && istext(text) && length(text) <= 64 && terminal.authenticate_terminal(user, login_user_id, text)
 		reset_login()
-		add_history("AUTHENTICATION UNAVAILABLE.")
+		add_history(authenticated ? "LOGIN ACCEPTED." : "ACCESS DENIED.")
 		return
 	if(input_mode == EXPERIMENTAL_TERMINAL_USER_ID)
 		if(!istext(text) || !length(trim(text)) || length(text) > 64 || findtext(text, "\n") || findtext(text, ascii2text(13)))
@@ -352,8 +364,7 @@
 	else if(input_mode == EXPERIMENTAL_TERMINAL_PASSWORD)
 		prompt = "PASSWORD:"
 		input_type = "password"
-		// Unnamed fields are never submitted, including when JavaScript is disabled.
-		input_name = ""
+		input_limit = 64
 	return {"
 <pre id="terminal-history" class="terminal-history">[html_encode(command_history.Join("\n"))]</pre>
 <form id="terminal-form" class="terminal-form" action="byond://?" method="get" autocomplete="off">
@@ -623,12 +634,6 @@
 	if (!document.getElementById('terminal-boot')) {
 		input.focus();
 	}
-	document.getElementById('terminal-form').onsubmit = function () {
-		if (input.type === 'password') {
-			input.value = '';
-		}
-		return true;
-	};
 	var grip = document.getElementById('terminal-resize');
 	var ratio = window.devicePixelRatio || 1;
 	var resizing = false;
