@@ -158,28 +158,40 @@
 			return floor_turf
 	return null
 
-/datum/controller/subsystem/housing/proc/can_activate_retainer_contract(property_id, list/values, list/signatures)
+/datum/controller/subsystem/housing/proc/retainer_contract_error(property_id, list/values, list/signatures)
 	var/datum/experimental_property_record/property = get_property_record(property_id)
 	if(!islist(values) || !islist(signatures))
-		return FALSE
+		return "The agreement data is invalid."
+	if(!property)
+		return "That property is not registered."
+	if(!retainer_contract_property_eligible(property))
+		return "The property is not occupied and paid up, or has reached its retainer capacity."
 	var/list/holder = signatures["employer"]
-	if(!retainer_contract_property_eligible(property) || (!islist(holder) || holder["ckey"] != property.holder_id))
-		return FALSE
+	if(!islist(holder) || holder["ckey"] != property.holder_id)
+		return "The employer is not the current registered householder."
 	var/list/offers = get_retainer_offers()
 	var/list/offer = offers[values["offer"]]
-	if(!islist(offer) || offer["profile"] != "watchman" || !valid_retainer_amount(values["fee"]) || !valid_retainer_amount(values["wage"]))
-		return FALSE
+	if(!islist(offer) || offer["profile"] != "watchman")
+		return "That recruitment offer is no longer available."
+	if(!valid_retainer_amount(values["fee"]) || !valid_retainer_amount(values["wage"]))
+		return "The hiring fee or wage is invalid."
 	for(var/contract_id in property.retainer_contracts)
 		var/list/contract = property.retainer_contracts[contract_id]
 		if(contract["name"] == offer["name"])
-			return FALSE
-	return !!retainer_spawn_turf(property_id)
+			return "That retainer is already employed at this property."
+	if(!retainer_spawn_turf(property_id))
+		return "There is no clear floor inside the property for the retainer."
+	return null
+
+/datum/controller/subsystem/housing/proc/can_activate_retainer_contract(property_id, list/values, list/signatures)
+	return !retainer_contract_error(property_id, values, signatures)
 
 /datum/controller/subsystem/housing/proc/can_file_retainer_contract(obj/item/paper/housing_document/document, mob/living/user)
 	if(!experimental_housing_document_official(user))
 		return FALSE
-	if(!can_activate_retainer_contract(document.form_values["property_id"], document.form_values, document.form_signatures))
-		to_chat(user, span_warning("The offer is no longer available, the property has no free retainer berth, or the employer's signature is invalid. Check the property and its guard post."))
+	var/error = retainer_contract_error(document.form_values["property_id"], document.form_values, document.form_signatures)
+	if(error)
+		to_chat(user, span_warning(error))
 		return FALSE
 	return TRUE
 
@@ -215,7 +227,9 @@
 		property.retainer_contracts -= document_id
 		return FALSE
 	retainer_offers -= values["offer"]
-	spawn_retainer_contract(property, document_id)
+	if(!spawn_retainer_contract(property, document_id))
+		to_chat(user, span_warning("The contract is saved, but the retainer could not deploy. Deployment will be attempted when housing is loaded next round."))
+		log_world("EXPERIMENTAL HOUSING: Retainer [document_id] saved but deployment failed at [property_id].")
 	log_game("EXPERIMENTAL HOUSING: [key_name(user)] hired [contract["name"]] for '[property_id]' ([document_id]).")
 	return TRUE
 
