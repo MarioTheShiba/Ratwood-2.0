@@ -95,6 +95,14 @@
 	maxStepsTick = 3
 	var/retainer_tier = 1
 	var/retainer_property_id
+	var/retainer_contract_id
+	var/list/retainer_provision_coords
+	var/list/retainer_bed_coords
+	var/list/retainer_kit
+	var/list/retainer_appearance
+	var/list/retainer_issued_equipment = list()
+	var/retainer_outfit_ready = FALSE
+	var/retainer_dismiss_until = 0
 	var/turf/retainer_post
 	var/list/retainer_post_coords
 	var/retainer_holder
@@ -144,6 +152,10 @@
 /mob/living/carbon/human/species/human/northern/household_guard/after_creation()
 	..()
 	job = "Household Watchman"
+	if(islist(retainer_appearance))
+		for(var/field in experimental_retainer_appearance_fields())
+			if(istext(retainer_appearance[field]))
+				vars[field] = retainer_appearance[field]
 	if(!retainer_name && (!real_name || (lowertext(real_name) in list("unknown", "human", "humen", "household watchman", "household guard", "watchman"))))
 		retainer_name = dna.species.random_name(gender, TRUE)
 	if(retainer_name)
@@ -153,7 +165,8 @@
 	ADD_TRAIT(src, TRAIT_MEDIUMARMOR, TRAIT_GENERIC)
 	retainer_ready = TRUE
 	retainer_sync_holder()
-	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
+	if(!QDELETED(src))
+		queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_sync_holder()
 	if(!SShousing)
@@ -171,6 +184,10 @@
 	if(retainer_property_id && !SShousing.is_property_turf(retainer_property_id, retainer_post))
 		retainer_property_id = null
 	var/datum/experimental_property_record/record = SShousing.get_property_record(retainer_property_id)
+	if(retainer_contract_id && (!record || record.holder_id != retainer_holder || !record.retainer_contracts[retainer_contract_id]))
+		retainer_ready = FALSE
+		SShousing.retire_live_retainer(retainer_contract_id)
+		return
 	if(record?.holder_id == retainer_holder)
 		return
 	// An eviction or sale must not leave the former owner's permissions in place.
@@ -244,6 +261,8 @@
 		retainer_end_rest()
 	retainer_errand = null
 	retainer_sync_holder()
+	if(QDELETED(src) || !retainer_ready)
+		return
 	var/is_owner_attack = self_defense && retainer_is_holder(L)
 	if(is_owner_attack && !retainer_count_owner_strike())
 		return
@@ -311,7 +330,7 @@
 	if(client || mode == NPC_AI_OFF || mode == NPC_AI_SLEEP)
 		return TRUE
 	retainer_sync_holder()
-	if(retainer_rest_until)
+	if(QDELETED(src) || !retainer_ready || retainer_rest_until)
 		return
 	if(mode == NPC_AI_HUNT && (!retainer_valid_target(target, retainer_defending_self) || (!retainer_defending_self && !retainer_is_intruder(target))))
 		back_to_idle()
@@ -371,7 +390,7 @@
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_owned_by(mob/living/carbon/human/H)
 	retainer_sync_holder()
-	return retainer_speaker_nearby(H) && retainer_is_holder(H)
+	return !QDELETED(src) && retainer_speaker_nearby(H) && retainer_is_holder(H)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_normalize(message)
 	return experimental_retainer_normalize(message)
@@ -471,6 +490,8 @@
 			return
 
 	var/is_owner = retainer_owned_by(H)
+	if(QDELETED(src))
+		return
 	var/is_public = (category in list("greeting", "status", "entry_request"))
 	if(is_public || !is_owner)
 		if(world.time < next_retainer_reply)
@@ -509,7 +530,29 @@
 	switch(category)
 		if("apology")
 			retainer_accept_apology(H)
+		if("assign_post", "assign_provisions", "assign_bed")
+			retainer_assign_point(H, category)
+		if("dismiss")
+			if(!retainer_contract_id)
+				retainer_answer("not_contracted")
+				return
+			if(mode == NPC_AI_HUNT)
+				retainer_answer("assignment_busy")
+				return
+			retainer_dismiss_until = world.time + 30 SECONDS
+			retainer_answer("dismiss_confirm")
+		if("confirm_dismiss")
+			if(!retainer_contract_id || !retainer_dismiss_until || world.time > retainer_dismiss_until || mode == NPC_AI_HUNT)
+				return
+			if(!SShousing.end_retainer_contract(retainer_property_id, retainer_contract_id, "dismissed", FALSE))
+				retainer_answer("assignment_failed")
+				return
+			retainer_contract_id = null
+			retainer_answer("dismissed")
+			qdel(src)
 		if("watch_order")
+			if(!retainer_watch_entry && !retainer_save_changes(list("watch" = TRUE)))
+				return
 			retainer_watch_entry = TRUE
 			retainer_answer("watch_order")
 		if("stand_down")
@@ -517,12 +560,16 @@
 			if(mode == NPC_AI_HUNT && retainer_defending_self && target == H && retainer_owner_strikes >= retainer_owner_strike_limit)
 				retainer_answer("owner_stand_down_refused")
 				return
+			if(retainer_watch_entry && !retainer_save_changes(list("watch" = FALSE)))
+				return
 			retainer_watch_entry = FALSE
 			retainer_warned = null
 			if(mode == NPC_AI_HUNT)
 				back_to_idle()
 			retainer_answer("stand_down")
 		if("forget_guests")
+			if(length(retainer_guests) && !retainer_save_changes(list("guests" = list())))
+				return
 			retainer_guests.Cut()
 			retainer_warned = null
 			retainer_answer("forget_guests")
@@ -562,7 +609,11 @@
 		retainer_answer("guest_unknown")
 		return
 	var/mob/living/carbon/human/guest = matches[1]
-	retainer_guests[guest.ckey] = guest.real_name
+	var/list/updated_guests = retainer_guests.Copy()
+	updated_guests[guest.ckey] = guest.real_name
+	if(!retainer_save_changes(list("guests" = updated_guests)))
+		return
+	retainer_guests = updated_guests
 	if(retainer_warned == guest)
 		retainer_warned = null
 	if(target == guest)
@@ -588,8 +639,95 @@
 		return
 	var/guest_key = matches[1]
 	var/registered_name = retainer_guests[guest_key]
-	retainer_guests -= guest_key
+	var/list/updated_guests = retainer_guests.Copy()
+	updated_guests -= guest_key
+	if(!retainer_save_changes(list("guests" = updated_guests)))
+		return
+	retainer_guests = updated_guests
 	retainer_answer("guest_revoked", registered_name)
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_save_changes(list/changes)
+	if(SShousing.update_retainer_contract(src, changes))
+		return TRUE
+	retainer_answer("assignment_failed")
+	return FALSE
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_assign_point(mob/living/carbon/human/H, category)
+	if(mode == NPC_AI_HUNT)
+		retainer_answer("assignment_busy")
+		return
+	var/turf/T = get_turf(H)
+	if(!retainer_contains(T))
+		retainer_answer("assignment_outside")
+		return
+	if(category == "assign_bed")
+		var/list/beds = list()
+		for(var/obj/structure/bed/B in T)
+			beds += B
+		if(!length(beds))
+			for(var/obj/structure/bed/B in range(1, H))
+				if(retainer_contains(get_turf(B)))
+					beds |= B
+		if(length(beds) != 1)
+			retainer_answer("assignment_bed_unclear")
+			return
+		T = get_turf(beds[1])
+	else if(!SShousing.retainer_floor(T))
+		retainer_answer("assignment_blocked")
+		return
+	var/list/coords = list(T.x, T.y, T.z)
+	switch(category)
+		if("assign_post")
+			if(!retainer_save_changes(list("post" = coords)))
+				return
+			retainer_post = T
+			retainer_post_coords = coords
+			clear_path()
+			retainer_answer("post_assigned")
+		if("assign_provisions")
+			if(!retainer_save_changes(list("provisions" = coords)))
+				return
+			retainer_provision_coords = coords
+			retainer_answer("provisions_assigned")
+		if("assign_bed")
+			if(!retainer_save_changes(list("bed" = coords)))
+				return
+			retainer_bed_coords = coords
+			retainer_answer("bed_assigned")
+
+/mob/living/carbon/human/species/human/northern/household_guard/death(gibbed, nocutscene = FALSE)
+	. = ..()
+	if(stat == DEAD && retainer_contract_id)
+		SShousing.end_retainer_contract(retainer_property_id, retainer_contract_id, "died", FALSE)
+		retainer_contract_id = null
+		retainer_ready = FALSE
+		retainer_watch_entry = FALSE
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_track_issued_kit()
+	if(!retainer_contract_id)
+		return
+	var/list/kit = experimental_retainer_kit()
+	var/list/equipment = get_equipped_items(TRUE) + held_items
+	for(var/slot in retainer_kit)
+		for(var/obj/item/I in equipment)
+			if(I.type == kit[slot])
+				retainer_issued_equipment[slot] = I
+				break
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_current_kit()
+	var/list/remaining = list()
+	for(var/slot in retainer_issued_equipment)
+		var/obj/item/I = retainer_issued_equipment[slot]
+		if(I && !QDELETED(I) && I.loc == src)
+			remaining += slot
+	return remaining
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_current_appearance()
+	var/list/appearance = list()
+	for(var/field in experimental_retainer_appearance_fields())
+		if(istext(vars[field]) && length(vars[field]) <= 120)
+			appearance[field] = vars[field]
+	return appearance
 
 /mob/living/carbon/human/species/human/northern/household_guard/start_pathing_to(new_target)
 	if(world.time < next_retainer_path || !retainer_contains(get_turf(new_target)))
@@ -676,6 +814,14 @@
 	return TRUE
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_find_bed()
+	if(islist(retainer_bed_coords))
+		var/turf/assigned_bed = experimental_retainer_turf(retainer_bed_coords)
+		if(!retainer_contains(assigned_bed))
+			return null
+		for(var/obj/structure/bed/B in assigned_bed)
+			if(retainer_bed_free(B))
+				return B
+		return null
 	var/list/territory = retainer_property_id ? SShousing.get_property_turfs(retainer_property_id) : range(3, retainer_post)
 	var/obj/structure/bed/closest
 	for(var/turf/T as anything in territory)
@@ -697,6 +843,8 @@
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_provision_spot(turf/T)
 	if(!retainer_contains(T))
 		return FALSE
+	if(islist(retainer_provision_coords))
+		return T == experimental_retainer_turf(retainer_provision_coords)
 	if(T in SShousing.retainer_provisions)
 		return TRUE
 	if(T != retainer_post)
@@ -709,11 +857,17 @@
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_find_provisions(thirsty)
 	// Only take loose provisions at the designated spot, never food from pockets or storage.
 	var/list/spots = list()
-	for(var/turf/T as anything in SShousing.retainer_provisions)
-		if(retainer_contains(T))
-			spots |= T
-	if(!length(spots))
-		spots += retainer_post
+	if(islist(retainer_provision_coords))
+		var/turf/assigned = experimental_retainer_turf(retainer_provision_coords)
+		if(!retainer_contains(assigned))
+			return null
+		spots += assigned
+	else
+		for(var/turf/T as anything in SShousing.retainer_provisions)
+			if(retainer_contains(T))
+				spots |= T
+		if(!length(spots))
+			spots += retainer_post
 	for(var/turf/T as anything in spots)
 		if(!T || !retainer_contains(T))
 			continue
@@ -819,20 +973,22 @@
 	retainer_tier = 1
 
 /mob/living/carbon/human/species/human/northern/household_guard/tier_one/after_creation()
+	if(retainer_outfit_ready)
+		return
 	..()
+	if(QDELETED(src))
+		return
+	retainer_outfit_ready = TRUE
 	equipOutfit(new /datum/outfit/job/roguetown/human/species/human/northern/household_guard)
+	retainer_track_issued_kit()
 	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
 
 /datum/outfit/job/roguetown/human/species/human/northern/household_guard/pre_equip(mob/living/carbon/human/H)
-	shirt = /obj/item/clothing/suit/roguetown/armor/gambeson/light
-	pants = /obj/item/clothing/under/roguetown/trou/leather
-	head = /obj/item/clothing/head/roguetown/helmet/kettle/iron
-	neck = /obj/item/clothing/neck/roguetown/coif
-	gloves = /obj/item/clothing/gloves/roguetown/fingerless_leather
-	wrists = /obj/item/clothing/wrists/roguetown/bracers/leather
-	shoes = /obj/item/clothing/shoes/roguetown/boots/leather
-	r_hand = /obj/item/rogueweapon/sword/short/iron
-	l_hand = /obj/item/rogueweapon/shield/wood
+	var/list/kit = experimental_retainer_kit()
+	var/mob/living/carbon/human/species/human/northern/household_guard/G = H
+	var/list/slots = istype(G) && islist(G.retainer_kit) ? G.retainer_kit : kit
+	for(var/slot in kit)
+		vars[slot] = (slot in slots) ? kit[slot] : null
 	H.STASTR = 11
 	H.STASPD = 10
 	H.STACON = 11

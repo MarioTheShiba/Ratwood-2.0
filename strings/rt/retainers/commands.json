@@ -228,5 +228,64 @@
 		"im terribly sorry",
 		"i am terribly sorry",
 		"sorry i hit you"
+	],
+	"assign_post": [
+		"guard here",
+		"stand here",
+		"keep watch here",
+		"watch this spot",
+		"this is your post",
+		"this is your guard post",
+		"take up your post here",
+		"move your post here",
+		"watch from here",
+		"stay here and guard",
+		"stand guard here",
+		"guard this spot",
+		"hold this position"
+	],
+	"assign_provisions": [
+		"your food goes here",
+		"this is where your food goes",
+		"this is where you eat",
+		"eat here",
+		"this is your provision spot",
+		"this is your provisioning spot",
+		"your provisions go here",
+		"your supplies go here",
+		"take your food from here",
+		"take your food and water from here",
+		"this is where we keep your food",
+		"food and water go here"
+	],
+	"assign_bed": [
+		"this is your bed",
+		"sleep here",
+		"rest here",
+		"this bed is yours",
+		"use this bed",
+		"this is where you sleep",
+		"here is your bed",
+		"take this bed",
+		"these are your quarters",
+		"this is your sleeping spot"
+	],
+	"dismiss": [
+		"you're dismissed",
+		"youre dismissed",
+		"you are dismissed",
+		"i dismiss you",
+		"i no longer need your services",
+		"your services are no longer required",
+		"you may leave my service",
+		"i release you from my service"
+	],
+	"confirm_dismiss": [
+		"confirm dismissal",
+		"yes i dismiss you",
+		"yes you're dismissed",
+		"yes youre dismissed",
+		"yes you are dismissed",
+		"leave my service"
 	]
 }

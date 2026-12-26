@@ -62,6 +62,11 @@
 			"fields" = list("property_id" = "Property", "grantor" = "Present owner", "grantee" = "New owner", "price" = "Consideration (mammons)", "terms" = "Conditions of transfer"),
 			"signatures" = list("grantor" = "Present owner", "grantee" = "New owner", "landwarden" = "Landwarden")
 		),
+		"retainer" = list(
+			"title" = "Retainer employment agreement",
+			"fields" = list("property_id" = "Property", "offer" = "Retainer", "fee" = "Hiring fee received (mammons)", "wage" = "Agreed wage per three weeks (mammons)"),
+			"signatures" = list("employer" = "Householder", "landwarden" = "Landwarden")
+		),
 		"receipt" = list(
 			"title" = "Treasury receipt",
 			"fields" = list("property_id" = "Property", "payer" = "Payer", "amount" = "Amount (mammons)", "purpose" = "Purpose of payment"),
@@ -234,6 +239,20 @@
 			if(isnull(fee) || fee < 0 || fee != round(fee))
 				return
 			value = "[fee]"
+		else if(form_id == "retainer" && field == "offer")
+			var/list/offers = SShousing.get_retainer_offers()
+			var/list/options = list()
+			for(var/offer_id in offers)
+				options += offer_id
+			if(!length(options))
+				to_chat(user, span_notice("There are no retainers seeking employment."))
+				return
+			value = input(user, "Which retainer?", labels[field]) as null|anything in options
+		else if(form_id == "retainer" && (field in list("fee", "wage")))
+			var/amount = input(user, labels[field], "Retainer agreement", text2num("[form_values[field]]") || 0) as num|null
+			if(isnull(amount) || amount < 0 || amount > EXP_HOUSING_MORTGAGE_MAX_AMOUNT || amount != round(amount))
+				return
+			value = "[amount]"
 		else if(field == "property_id")
 			var/list/properties = list()
 			for(var/property_id in SShousing.property_records)
@@ -243,6 +262,8 @@
 				if(form_id == "leave_request" && (!property?.get_payment_account_id() || property.holder_id != user.ckey || !SShousing.property_entry_paid(property)))
 					continue
 				if(form_id == "eviction" && !property?.get_payment_account_id())
+					continue
+				if(form_id == "retainer" && !SShousing.retainer_contract_property_eligible(property))
 					continue
 				properties += property_id
 			if(!length(properties))
@@ -276,6 +297,12 @@
 			return
 		if(form_id == "mortgage" && slot == "landwarden" && !form_signatures["borrower"])
 			to_chat(user, span_warning("The borrower must sign the mortgage first."))
+			return
+		if(form_id == "retainer" && slot == "landwarden" && !form_signatures["employer"])
+			to_chat(user, span_warning("The householder must sign the agreement first."))
+			return
+		if(form_id == "retainer" && slot == "employer" && !SShousing.is_property_holder(form_values["property_id"], user.ckey))
+			to_chat(user, span_warning("Only the registered householder may sign as employer."))
 			return
 		if(!fields_complete((form_id == "lease" && slot == "tenant") || (form_id == "mortgage" && slot == "borrower")))
 			to_chat(user, span_warning("Finish filling out the form before signing it."))
@@ -370,6 +397,8 @@
 	if(record["form"] == "eviction" && !legacy_eviction)
 		if(values["deadline"] != EXP_HOUSING_EVICTION_DEADLINE || !istext(record["holder_id"]) || !isnum(record["cure_total"]) || record["cure_total"] <= 0 || !isnum(record["execute_after"]) || record["execute_after"] < EXP_HOUSING_EVICTION_GRACE_ROUNDS)
 			return FALSE
+	if(record["form"] == "retainer" && (!valid_retainer_amount(values["fee"]) || !valid_retainer_amount(values["wage"])))
+		return FALSE
 	if(record["form"] in list("leave", "leave_request"))
 		var/list/terms = experimental_housing_leave_terms()
 		var/days = terms[values["duration"]]
@@ -428,6 +457,8 @@
 	if(document.form_id == "lease" && !can_file_property_lease(document, user))
 		return null
 	if(document.form_id == "leave" && !can_file_property_leave(document, user))
+		return null
+	if(document.form_id == "retainer" && !can_file_retainer_contract(document, user))
 		return null
 
 	var/document_id = "D[next_housing_document_id]"
@@ -501,6 +532,14 @@
 			to_chat(user, span_warning("The mortgage could not be activated."))
 			return null
 		to_chat(user, span_notice("Mortgage active. The borrower may pay the deposit at the Rentclerk; keys are withheld until the deposit is paid."))
+	else if(document.form_id == "retainer")
+		if(!activate_retainer_contract(document_id, saved, user))
+			if(!fdel(path))
+				next_housing_document_id++
+				housing_documents[document_id] = saved
+			to_chat(user, span_warning("Employment could not be activated. No offer was taken."))
+			return null
+		to_chat(user, span_notice("Employment agreement filed. The watchman has been assigned to the holding."))
 	else if(document.form_id == "eviction")
 		to_chat(user, span_notice("Eviction notice filed. The tenant has three completed payment rounds to cure the notice."))
 

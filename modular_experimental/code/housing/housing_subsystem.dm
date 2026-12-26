@@ -40,12 +40,14 @@ SUBSYSTEM_DEF(housing)
 			log_mapping("Experimental property door '[door.property_id]' at [AREACOORD(door)] could not bind its lock.")
 
 	pending_property_doors.Cut()
+	load_housing_retainers()
 
 	return SS_INIT_SUCCESS
 
 
 
 /datum/controller/subsystem/housing/Shutdown()
+	save_housing_retainers()
 	save_persistent_properties()
 	save_property_records()
 
