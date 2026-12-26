@@ -80,7 +80,8 @@
 		"delinquent_rounds" = delinquent_rounds,
 		"max_delinquent_rounds" = max_delinquent_rounds,
 		"lock_revision" = lock_revision,
-		"lock_id" = lock_id
+		"lock_id" = lock_id,
+		"retainer_contracts" = retainer_contracts
 	)
 
 /datum/controller/subsystem/housing/proc/get_property_record(property_id)
@@ -256,7 +257,9 @@
 
 	var/old_lock_id = record.lock_id
 	var/old_lock_revision = record.lock_revision
+	var/list/old_retainers = record.retainer_contracts
 
+	record.retainer_contracts = list()
 	record.holder_id = null
 	record.holder_name = null
 	record.tenure_type = EXP_PROPERTY_TENURE_VACANT
@@ -294,9 +297,12 @@
 		record.lease_started_this_round = old_lease_started
 		record.lock_revision = old_lock_revision
 		record.lock_id = old_lock_id
+		record.retainer_contracts = old_retainers
 
 		return FALSE
 
+	for(var/contract_id in old_retainers)
+		retire_live_retainer(contract_id)
 	refresh_property_locks(property_id)
 	var/actor_name = actor ? key_name(actor) : "SYSTEM"
 
@@ -500,6 +506,7 @@
 	if(istext(data["lock_id"]) && length(data["lock_id"]))
 		record.lock_id = data["lock_id"]
 
+	read_retainer_contracts(record, data["retainer_contracts"])
 	property_records[property_id] = record
 
 	return record

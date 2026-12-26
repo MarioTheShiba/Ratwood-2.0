@@ -30,20 +30,62 @@
 	if(execute_document_command(popup, command, arguments))
 		return TRUE
 	switch(command)
-		if("HELP", "LIST")
+		if("HELP", "LIST", "OFFERS")
 			if(length(arguments))
 				popup.invalid_syntax(command)
 				return TRUE
-		if("VIEW", "KEY", "RENT", "MORTGAGE")
+		if("VIEW", "KEY", "RENT", "MORTGAGE", "RETAINERS")
 			if(length(arguments) != 1)
 				popup.invalid_syntax("[command] <property_id>")
+				return TRUE
+		if("DISMISS")
+			if(length(arguments) != 2)
+				popup.invalid_syntax("DISMISS <property_id> <contract_id>")
 				return TRUE
 		else
 			return FALSE
 
 	switch(command)
 		if("HELP")
-			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nRENT <property_id>\nMORTGAGE <property_id>\nEVICT <order_id>\nFORMS\nPRINT <form>\nREQUESTS \[page\]\nPREPARELEAVE <request_id>\nARCHIVE \[page\]\nFILES <property_id> \[page\]\nRECORD <document_id>\nCOPY <document_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
+			popup.add_history("AVAILABLE COMMANDS:\n\nHELP\nLIST\nVIEW <property_id>\nKEY <property_id>\nRENT <property_id>\nMORTGAGE <property_id>\nRETAINERS <property_id>\nOFFERS\nDISMISS <property_id> <contract_id>\nEVICT <order_id>\nFORMS\nPRINT <form>\nREQUESTS \[page\]\nPREPARELEAVE <request_id>\nARCHIVE \[page\]\nFILES <property_id> \[page\]\nRECORD <document_id>\nCOPY <document_id>\nLOGIN\nLOGOUT\nCLS\nSHUTDOWN")
+		if("OFFERS")
+			var/list/offers = SShousing.get_retainer_offers()
+			var/list/rows = list("AVAILABLE HOUSEHOLD RETAINERS:")
+			for(var/offer_id in offers)
+				rows += "[offer_id] - TIER I WATCHMAN"
+			if(!length(offers))
+				rows += "NO RETAINERS SEEKING EMPLOYMENT."
+			rows += "THE LANDWARDEN MAY PRINT RETAINER EMPLOYMENT AGREEMENTS. AGREE AND COLLECT THE HIRING FEE BEFORE SIGNING."
+			popup.add_history(rows.Join("\n"))
+		if("RETAINERS")
+			var/datum/experimental_property_record/property = SShousing.get_property_record(arguments[1])
+			if(!property || (property.holder_id != popup.user.ckey && !experimental_housing_document_official(popup.user)))
+				popup.add_history("ACCESS DENIED.")
+				return TRUE
+			var/list/rows = list("RETAINERS OF [property.property_id]: [length(property.retainer_contracts)] / [property.retainer_capacity()]")
+			for(var/contract_id in property.retainer_contracts)
+				var/list/contract = property.retainer_contracts[contract_id]
+				var/list/agreement = SShousing.get_housing_document(contract_id)
+				var/list/terms = islist(agreement) ? agreement["fields"] : null
+				var/wage = islist(terms) ? terms["wage"] : "UNKNOWN"
+				var/mob/living/carbon/human/species/human/northern/household_guard/G = SShousing.live_retainers[contract_id]
+				rows += "[contract_id] - [contract["name"]] ([G && !QDELETED(G) ? "ON DUTY" : "AWAITING DEPLOYMENT"])\n  WAGE AGREED: [wage]m / THREE WEEKS (MANUAL)"
+			popup.add_history(rows.Join("\n"))
+		if("DISMISS")
+			var/datum/experimental_property_record/property = SShousing.get_property_record(arguments[1])
+			var/contract_id = uppertext(arguments[2])
+			if(!experimental_housing_document_official(popup.user) || !property || !property.retainer_contracts[contract_id])
+				popup.add_history("NOT PERMITTED OR AGREEMENT NOT FOUND.")
+				return TRUE
+			var/mob/living/user = popup.user
+			if(alert(user, "End employment [contract_id] permanently?", "Dismiss retainer", "Dismiss", "Cancel") != "Dismiss")
+				return TRUE
+			if(QDELETED(src) || QDELETED(popup) || QDELETED(user) || !popup.is_active() || !user.canUseTopic(src, BE_CLOSE) || !experimental_housing_document_official(user) || SSticker.current_state != GAME_STATE_PLAYING)
+				return TRUE
+			if(SShousing.end_retainer_contract(property.property_id, contract_id, "dismissed"))
+				popup.add_history("EMPLOYMENT ENDED.")
+			else
+				popup.add_history("DISMISSAL FAILED.")
 		if("LIST")
 			var/list/properties = SShousing.get_property_management_data(popup.user)
 			if(!length(properties))

@@ -152,5 +152,107 @@
 		"Back away!",
 		"You'd best stop that!",
 		"I'll not stand here and be struck."
+	],
+	"owner_strike_first": [
+		"Easy, it's me.",
+		"Mind your hand, master.",
+		"Was that meant for me?",
+		"Careful now. I'm on your side."
+	],
+	"owner_strike_last": [
+		"Once was enough. Don't strike me again.",
+		"I'm sworn to guard you, not to take your blows.",
+		"I'd rather this didn't go any further.",
+		"Another blow and I'll have to defend myself."
+	],
+	"owner_strike_final": [
+		"Enough! I won't take another blow!",
+		"I've done naught to deserve this!",
+		"So that's how it's to be, then!",
+		"I'll not be your whipping boy!"
+	],
+	"owner_apology_unneeded": [
+		"No harm done.",
+		"Nothing to forgive.",
+		"We're square, master."
+	],
+	"owner_apology_accepted": [
+		"Aye. Let's put it behind us.",
+		"Very well. Just mind yourself.",
+		"I'll take you at your word.",
+		"We're still on the same side, then."
+	],
+	"owner_apology_last": [
+		"I'll forgive you this once more. Not again.",
+		"Fine. But don't ask me to look the other way again.",
+		"Let it be the last time."
+	],
+	"owner_apology_refused": [
+		"You've said that before.",
+		"Your apologies are wearing thin.",
+		"Words are cheap. I've heard enough.",
+		"No. I won't be made a fool of again."
+	],
+	"owner_apology_wait": [
+		"Stop swinging at me first!",
+		"Back off and give me a moment.",
+		"I'll hear you when you're done striking me."
+	],
+	"owner_stand_down_refused": [
+		"Not while you're laying hands on me!",
+		"I'll not stand here and let you strike me.",
+		"You've made this personal, master."
+	],
+	"apology_other": [
+		"Mind your manners, then.",
+		"Words won't change my orders.",
+		"See that it doesn't happen again."
+	],
+	"assignment_busy": [
+		"Not now!",
+		"Give me a moment. I've got my hands full."
+	],
+	"assignment_outside": [
+		"That's outside the holding.",
+		"I can't take up a station off the grounds."
+	],
+	"assignment_blocked": [
+		"There's no room to stand there.",
+		"Find me a bit of clear ground."
+	],
+	"assignment_bed_unclear": [
+		"Which bed? Show me one.",
+		"Stand by the bed you mean."
+	],
+	"assignment_failed": [
+		"Something's amiss with the agreement. Speak to the Landwarden.",
+		"I'd best have that sorted by the registry first."
+	],
+	"post_assigned": [
+		"Aye. I'll keep watch from here.",
+		"Very well. Here's where I'll stand.",
+		"This'll do."
+	],
+	"provisions_assigned": [
+		"Aye. I'll look here for my food and drink.",
+		"Much obliged. Leave my provisions here, then.",
+		"I'll remember where the supplies are."
+	],
+	"bed_assigned": [
+		"Much obliged. I'll use that bed.",
+		"A proper place to lay my head. Thank you.",
+		"Aye, that's where I'll rest."
+	],
+	"not_contracted": [
+		"I've no employment paper to tear up."
+	],
+	"dismiss_confirm": [
+		"Are you certain? Say 'confirm dismissal' if you mean it.",
+		"If that's your wish, confirm my dismissal."
+	],
+	"dismissed": [
+		"As you wish. Farewell.",
+		"Very well. May your hearth stay warm.",
+		"Then our agreement is at an end."
 	]
 }
