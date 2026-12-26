@@ -380,11 +380,19 @@
 		if(slot == "landwarden" && !experimental_housing_document_official(user))
 			to_chat(user, span_warning("I must log into the land registry before signing here."))
 			return
+		var/debug_override = FALSE
 		for(var/other_slot in form_signatures)
 			var/list/other = form_signatures[other_slot]
 			if(other["ckey"] == user.ckey)
+#ifdef DEBUG
+				if(form_id == "retainer" && slot == "landwarden" && user.client?.holder)
+					debug_override = TRUE
+					continue
+#endif
 				to_chat(user, span_warning("I have already signed this document."))
 				return
+		if(debug_override && alert(user, "DEBUG: Allow your account to sign both sides of this agreement?", "Admin signature override", "Override", "Cancel") != "Override")
+			return
 		if(alert(user, "Sign as [labels[slot]]? The written terms cannot be changed after signing.", "Sign document", "Sign", "Cancel") != "Sign")
 			return
 		if(!can_edit_document(user) || revision != document_revision || form_signatures[slot] || (slot == "landwarden" && !experimental_housing_document_official(user)))
@@ -396,6 +404,10 @@
 				to_chat(user, span_warning("These mortgage terms are invalid."))
 				return
 			form_values["borrower"] = user.real_name
+		if(debug_override)
+			if(!user.client?.holder)
+				return
+			log_game("EXPERIMENTAL HOUSING: [key_name(user)] used DEBUG duplicate signature override on [form_id].")
 		form_signatures[slot] = list("name" = user.real_name, "ckey" = user.ckey, "signed_at" = world.realtime)
 		log_paper("[key_name(user)] signed [form_id] as [slot].")
 	document_revision++
