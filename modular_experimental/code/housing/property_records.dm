@@ -235,7 +235,7 @@
 		return !eviction_notice_id
 
 	// Staff clears remain possible. IC repossession requires a current, executable notice.
-	if(experimental_housing_document_official(actor))
+	if(experimental_housing_is_landwarden(actor) || experimental_housing_document_official(actor))
 		if(!can_execute_property_eviction(get_housing_document(eviction_notice_id), record))
 			to_chat(actor, span_warning("A valid eviction notice and expired grace period are required."))
 			return FALSE

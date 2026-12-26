@@ -7,6 +7,7 @@
 	density = TRUE
 	layer = BELOW_OBJ_LAYER
 	blade_dulling = DULLING_BASH
+	terminal_login_enabled = TRUE
 	terminal_title = "PROPERTY REGISTRY TERMINAL"
 	terminal_identity = "HOUSING / MUNICIPAL RECORDS"
 	terminal_prompt = "C:\\HOUSING>"
@@ -23,6 +24,12 @@
 	if(popup)
 		popup.open()
 
+
+/obj/structure/roguemachine/experimental_housing/authenticate_terminal(mob/user, user_id, password)
+	return SShousing.authenticate_registry(user, user_id, password)
+
+/obj/structure/roguemachine/experimental_housing/logout_terminal(mob/user)
+	return SShousing.clear_registry_login(user)
 
 /obj/structure/roguemachine/experimental_housing/execute_terminal_command(datum/browser/experimental_terminal/popup, command, list/arguments)
 	if(..())
@@ -178,7 +185,7 @@
 		return ..()
 	var/obj/item/paper/housing_document/document = I
 	if(!experimental_housing_document_official(user) || !user.canUseTopic(src, BE_CLOSE))
-		to_chat(user, span_warning("Only the Landwarden may file documents."))
+		to_chat(user, span_warning("I must log into the land registry before filing documents."))
 		return
 	if(document.archive_id)
 		to_chat(user, span_warning("This document is already in the archive."))
@@ -204,7 +211,7 @@
 	if(!(command in list("FORMS", "PRINT", "ARCHIVE", "FILES", "RECORD", "COPY", "REQUESTS", "PREPARELEAVE", "EVICT")))
 		return FALSE
 	if(!experimental_housing_document_official(popup.user))
-		popup.add_history("ACCESS DENIED. LANDWARDEN ONLY.")
+		popup.add_history("ACCESS DENIED. LOGIN REQUIRED.")
 		return TRUE
 	var/list/forms = experimental_housing_document_forms()
 	switch(command)

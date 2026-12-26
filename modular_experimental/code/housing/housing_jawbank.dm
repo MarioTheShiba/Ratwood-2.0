@@ -30,7 +30,7 @@
 	return FALSE
 
 /obj/structure/roguemachine/vaultbank/housing/can_withdraw(mob/user, amount)
-	return experimental_housing_document_official(user)
+	return experimental_housing_is_landwarden(user)
 
 /obj/structure/roguemachine/vaultbank/housing/get_authority_label()
 	return "the Landwarden"
