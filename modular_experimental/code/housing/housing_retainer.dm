@@ -228,6 +228,8 @@
 			return
 	if(client || !retainer_ready || mode == NPC_AI_OFF || stat == DEAD || !retainer_valid_target(L, self_defense))
 		return
+	if(!self_defense && !retainer_is_intruder(L))
+		return
 	if(retainer_rest_until)
 		retainer_end_rest()
 	retainer_errand = null
@@ -256,7 +258,7 @@
 	retainer_sync_holder()
 	if(retainer_rest_until)
 		return
-	if(mode == NPC_AI_HUNT && !retainer_valid_target(target, retainer_defending_self))
+	if(mode == NPC_AI_HUNT && (!retainer_valid_target(target, retainer_defending_self) || (!retainer_defending_self && !retainer_is_intruder(target))))
 		back_to_idle()
 	. = ..()
 	if(mode == NPC_AI_IDLE)
@@ -264,7 +266,7 @@
 
 /mob/living/carbon/human/species/human/northern/household_guard/handle_combat()
 	if(mode == NPC_AI_HUNT)
-		if(!should_target(target))
+		if(!should_target(target) || (!retainer_defending_self && !retainer_is_intruder(target)))
 			back_to_idle()
 			return TRUE
 		return ..()
@@ -297,12 +299,16 @@
 	return FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_is_intruder(mob/living/carbon/human/H)
-	if(!retainer_valid_target(H) || !H.ckey || H.alpha == 0)
+	// A ghosted or disconnected body can retain a key without an active player.
+	if(!istype(H) || !H.client?.ckey || !retainer_valid_target(H) || H.alpha == 0)
 		return FALSE
-	return H.ckey != retainer_holder && !retainer_guest_allowed(H)
+	return H.client.ckey != retainer_holder && !retainer_guest_allowed(H)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_guest_allowed(mob/living/carbon/human/H)
-	var/guest_name = retainer_guests[H.ckey]
+	var/guest_key = H.client?.ckey
+	if(!guest_key)
+		return FALSE
+	var/guest_name = retainer_guests[guest_key]
 	return guest_name && cmptext(guest_name, H.real_name)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_speaker_nearby(mob/living/carbon/human/H)
@@ -310,7 +316,7 @@
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_owned_by(mob/living/carbon/human/H)
 	retainer_sync_holder()
-	return retainer_speaker_nearby(H) && H.ckey && H.ckey == retainer_holder
+	return retainer_speaker_nearby(H) && H.client.ckey && H.client.ckey == retainer_holder
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_normalize(message)
 	return experimental_retainer_normalize(message)
