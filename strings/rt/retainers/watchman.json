@@ -152,5 +152,60 @@
 		"Back away!",
 		"You'd best stop that!",
 		"I'll not stand here and be struck."
+	],
+	"owner_strike_first": [
+		"Easy, it's me.",
+		"Mind your hand, master.",
+		"Was that meant for me?",
+		"Careful now. I'm on your side."
+	],
+	"owner_strike_last": [
+		"Once was enough. Don't strike me again.",
+		"I'm sworn to guard you, not to take your blows.",
+		"I'd rather this didn't go any further.",
+		"Another blow and I'll have to defend myself."
+	],
+	"owner_strike_final": [
+		"Enough! I won't take another blow!",
+		"I've done naught to deserve this!",
+		"So that's how it's to be, then!",
+		"I'll not be your whipping boy!"
+	],
+	"owner_apology_unneeded": [
+		"No harm done.",
+		"Nothing to forgive.",
+		"We're square, master."
+	],
+	"owner_apology_accepted": [
+		"Aye. Let's put it behind us.",
+		"Very well. Just mind yourself.",
+		"I'll take you at your word.",
+		"We're still on the same side, then."
+	],
+	"owner_apology_last": [
+		"I'll forgive you this once more. Not again.",
+		"Fine. But don't ask me to look the other way again.",
+		"Let it be the last time."
+	],
+	"owner_apology_refused": [
+		"You've said that before.",
+		"Your apologies are wearing thin.",
+		"Words are cheap. I've heard enough.",
+		"No. I won't be made a fool of again."
+	],
+	"owner_apology_wait": [
+		"Stop swinging at me first!",
+		"Back off and give me a moment.",
+		"I'll hear you when you're done striking me."
+	],
+	"owner_stand_down_refused": [
+		"Not while you're laying hands on me!",
+		"I'll not stand here and let you strike me.",
+		"You've made this personal, master."
+	],
+	"apology_other": [
+		"Mind your manners, then.",
+		"Words won't change my orders.",
+		"See that it doesn't happen again."
 	]
 }

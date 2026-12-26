@@ -98,6 +98,12 @@
 	var/turf/retainer_post
 	var/list/retainer_post_coords
 	var/retainer_holder
+	var/retainer_owner_strikes = 0
+	var/retainer_owner_strike_limit = 3
+	var/retainer_owner_apologies = 0
+	var/retainer_owner_apology_limit = 2
+	var/retainer_owner_last_attack = 0
+	var/next_retainer_owner_strike = 0
 	// ckey -> character name; permission belongs to the introduced character, not their account alone.
 	var/list/retainer_guests = list()
 	var/retainer_name
@@ -169,6 +175,10 @@
 		return
 	// An eviction or sale must not leave the former owner's permissions in place.
 	retainer_holder = record?.holder_id
+	retainer_owner_strikes = 0
+	retainer_owner_apologies = 0
+	retainer_owner_last_attack = 0
+	next_retainer_owner_strike = 0
 	retainer_guests.Cut()
 	retainer_watch_entry = FALSE
 	retainer_warned = null
@@ -233,15 +243,60 @@
 	if(retainer_rest_until)
 		retainer_end_rest()
 	retainer_errand = null
+	retainer_sync_holder()
+	var/is_owner_attack = self_defense && retainer_is_holder(L)
+	if(is_owner_attack && !retainer_count_owner_strike())
+		return
 	var/new_attacker = target != L || mode != NPC_AI_HUNT
 	..(L)
 	if(target == L)
 		retainer_defending_self = self_defense
 		cmode = TRUE
-		if(new_attacker && self_defense && world.time >= next_retainer_aggro_banter)
+		if(new_attacker && self_defense && !is_owner_attack && world.time >= next_retainer_aggro_banter)
 			next_retainer_aggro_banter = world.time + 8 SECONDS
 			retainer_answer("self_defense")
 		handle_ai()
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_is_holder(mob/living/carbon/human/H)
+	return istype(H) && H.client?.ckey && H.client.ckey == retainer_holder
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_count_owner_strike()
+	retainer_owner_last_attack = world.time
+	// Native retaliation and the hand-attack signal can both report the same blow.
+	if(world.time < next_retainer_owner_strike)
+		return FALSE
+	next_retainer_owner_strike = world.time + 0.5 SECONDS
+	if(retainer_owner_strikes >= retainer_owner_strike_limit)
+		return TRUE
+	retainer_owner_strikes++
+	if(retainer_owner_strikes >= retainer_owner_strike_limit)
+		retainer_answer("owner_strike_final")
+		return TRUE
+	if(retainer_owner_strikes == retainer_owner_strike_limit - 1)
+		retainer_answer("owner_strike_last")
+	else
+		retainer_answer("owner_strike_first")
+	return FALSE
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_accept_apology(mob/living/carbon/human/H)
+	if(!retainer_owner_strikes)
+		retainer_answer("owner_apology_unneeded")
+		return
+	if(retainer_owner_apologies >= retainer_owner_apology_limit)
+		retainer_answer("owner_apology_refused")
+		return
+	// Words between swings aren't an apology.
+	if(world.time < retainer_owner_last_attack + 2 SECONDS)
+		retainer_answer("owner_apology_wait")
+		return
+	retainer_owner_apologies++
+	retainer_owner_strikes = max(0, retainer_owner_strikes - 1)
+	if(mode == NPC_AI_HUNT && retainer_defending_self && target == H)
+		back_to_idle()
+	if(retainer_owner_apologies >= retainer_owner_apology_limit)
+		retainer_answer("owner_apology_last")
+	else
+		retainer_answer("owner_apology_accepted")
 
 /mob/living/carbon/human/species/human/northern/household_guard/back_to_idle()
 	..()
@@ -316,7 +371,7 @@
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_owned_by(mob/living/carbon/human/H)
 	retainer_sync_holder()
-	return retainer_speaker_nearby(H) && H.client.ckey && H.client.ckey == retainer_holder
+	return retainer_speaker_nearby(H) && retainer_is_holder(H)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_normalize(message)
 	return experimental_retainer_normalize(message)
@@ -448,14 +503,20 @@
 			return
 
 	if(!is_owner)
-		retainer_answer("not_owner")
+		retainer_answer(category == "apology" ? "apology_other" : "not_owner")
 		return
 
 	switch(category)
+		if("apology")
+			retainer_accept_apology(H)
 		if("watch_order")
 			retainer_watch_entry = TRUE
 			retainer_answer("watch_order")
 		if("stand_down")
+			// Orders to stand down must not override a guard defending himself from his employer.
+			if(mode == NPC_AI_HUNT && retainer_defending_self && target == H && retainer_owner_strikes >= retainer_owner_strike_limit)
+				retainer_answer("owner_stand_down_refused")
+				return
 			retainer_watch_entry = FALSE
 			retainer_warned = null
 			if(mode == NPC_AI_HUNT)
