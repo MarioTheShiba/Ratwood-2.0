@@ -124,6 +124,7 @@
 	var/retainer_watch_entry = FALSE
 	var/mob/living/carbon/human/retainer_warned
 	var/retainer_warned_at = 0
+	var/retainer_alert_until = 0
 	var/retainer_dormant_since
 	var/retainer_last_rest_check
 	var/retainer_fatigue = 0
@@ -280,6 +281,7 @@
 	var/new_attacker = target != L || mode != NPC_AI_HUNT
 	..(L)
 	if(target == L)
+		retainer_warned = null
 		retainer_defending_self = self_defense
 		cmode = TRUE
 		retainer_draw_weapons()
@@ -330,6 +332,8 @@
 		retainer_answer("owner_apology_accepted")
 
 /mob/living/carbon/human/species/human/northern/household_guard/back_to_idle()
+	if(mode == NPC_AI_HUNT)
+		retainer_alert_until = world.time + 15 SECONDS
 	..()
 	retainer_defending_self = FALSE
 	wander = FALSE
@@ -384,6 +388,9 @@
 			break
 		retainer_warned = H
 		retainer_warned_at = world.time
+		retainer_errand = null
+		clear_path()
+		retainer_draw_weapons()
 		break
 	return FALSE
 
@@ -856,8 +863,6 @@
 	SetSleeping(0)
 	retainer_recover_until = world.time + 8 SECONDS
 	retainer_recover_rest_gear()
-	if(!retainer_rest_equipment)
-		retainer_draw_weapons()
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_recover_rest_gear()
 	if(!retainer_rest_equipment || retainer_rest_until || IsSleeping() || stat == DEAD)
@@ -1042,21 +1047,29 @@
 	if(retainer_rest_equipment)
 		// Give ourselves a chance to stand and collect our kit before leaving the bed.
 		return
-	if(retainer_errand)
-		if(retainer_do_errand())
-			return
-	if(world.time >= next_retainer_needs)
-		next_retainer_needs = world.time + 15 SECONDS
-		retainer_errand_until = world.time + 30 SECONDS
-		if(hydration <= HYDRATION_LEVEL_SMALLTHIRST)
-			retainer_errand = retainer_find_provisions(TRUE)
-		if(!retainer_errand && nutrition <= NUTRITION_LEVEL_HUNGRY + 100)
-			retainer_errand = retainer_find_provisions(FALSE)
-		if(!retainer_errand && retainer_fatigue >= 60)
-			retainer_errand = retainer_find_bed()
-		if(retainer_errand && retainer_do_errand())
-			return
-	retainer_draw_weapons()
+	if(retainer_warned)
+		retainer_draw_weapons()
+		if(!QDELETED(retainer_warned))
+			face_atom(retainer_warned)
+		return
+	if(world.time < retainer_alert_until)
+		retainer_draw_weapons()
+	else
+		if(retainer_errand)
+			if(retainer_do_errand())
+				return
+		if(world.time >= next_retainer_needs)
+			next_retainer_needs = world.time + 15 SECONDS
+			retainer_errand_until = world.time + 30 SECONDS
+			if(hydration <= HYDRATION_LEVEL_SMALLTHIRST)
+				retainer_errand = retainer_find_provisions(TRUE)
+			if(!retainer_errand && nutrition <= NUTRITION_LEVEL_HUNGRY + 100)
+				retainer_errand = retainer_find_provisions(FALSE)
+			if(!retainer_errand && retainer_fatigue >= 60)
+				retainer_errand = retainer_find_bed()
+			if(retainer_errand && retainer_do_errand())
+				return
+		retainer_holster_weapons()
 	if(retainer_post && get_turf(src) != retainer_post && !length(myPath) && (mobility_flags & MOBILITY_MOVE))
 		if(Adjacent(retainer_post))
 			step_towards(src, retainer_post)
@@ -1078,6 +1091,8 @@
 	retainer_base_strength = STASTR
 	retainer_track_issued_kit()
 	retainer_restore_equipment()
+	if(mode == NPC_AI_IDLE && !retainer_warned && world.time >= retainer_alert_until)
+		retainer_holster_weapons()
 	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
 
 /datum/outfit/job/roguetown/human/species/human/northern/household_guard/pre_equip(mob/living/carbon/human/H)
