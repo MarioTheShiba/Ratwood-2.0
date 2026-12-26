@@ -3811,6 +3811,7 @@
 #include "modular_experimental\code\housing\housing_mortgage.dm"
 #include "modular_experimental\code\housing\housing_rent.dm"
 #include "modular_experimental\code\housing\housing_retainer.dm"
+#include "modular_experimental\code\housing\housing_retainer_contracts.dm"
 #include "modular_experimental\code\housing\housing_subsystem.dm"
 #include "modular_experimental\code\housing\map_saving.dm"
 #include "modular_experimental\code\housing\property.dm"
