@@ -259,5 +259,30 @@
 		"Where's my kit gone?",
 		"Something's missing. I left it by the bed.",
 		"Someone's been at my things."
+	],
+	"gear_accepted": [
+		"Much obliged, master.",
+		"Aye, that'll serve me well.",
+		"I'll put it to good use."
+	],
+	"gear_not_better": [
+		"I'll stick with what I've got.",
+		"Mine's served me well enough. Keep it.",
+		"I don't reckon that's any better than my own."
+	],
+	"gear_training": [
+		"I haven't the training for that.",
+		"I'd only make a fool of myself with that.",
+		"I'm no good with gear of that sort."
+	],
+	"gear_heretical": [
+		"Gods above, get that away from me!",
+		"I'll not lay hands on such blasphemy.",
+		"That thing has no place in my service."
+	],
+	"gear_unfit": [
+		"I can't make use of that.",
+		"Best keep that for yourself, master.",
+		"That won't serve me on watch."
 	]
 }

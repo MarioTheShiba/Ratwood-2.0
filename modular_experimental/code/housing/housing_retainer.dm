@@ -101,6 +101,10 @@
 	var/list/retainer_kit
 	var/list/retainer_appearance
 	var/list/retainer_issued_equipment = list()
+	var/list/retainer_donated_equipment = list()
+	var/list/retainer_saved_equipment
+	var/retainer_base_strength = 11
+	var/retainer_gear_busy = FALSE
 	var/retainer_outfit_ready = FALSE
 	var/retainer_dismiss_until = 0
 	var/turf/retainer_post
@@ -166,6 +170,8 @@
 		name = retainer_name
 		dna.real_name = retainer_name
 	ADD_TRAIT(src, TRAIT_MEDIUMARMOR, TRAIT_GENERIC)
+	if(retainer_tier >= 3)
+		ADD_TRAIT(src, TRAIT_HEAVYARMOR, TRAIT_GENERIC)
 	retainer_ready = TRUE
 	retainer_sync_holder()
 	if(!QDELETED(src))
@@ -333,7 +339,7 @@
 	if(client || mode == NPC_AI_OFF || mode == NPC_AI_SLEEP)
 		return TRUE
 	retainer_sync_holder()
-	if(QDELETED(src) || !retainer_ready || retainer_rest_until)
+	if(QDELETED(src) || !retainer_ready || retainer_rest_until || retainer_gear_busy)
 		return
 	retainer_recover_rest_gear()
 	if(mode == NPC_AI_HUNT && (!retainer_valid_target(target, retainer_defending_self) || (!retainer_defending_self && !retainer_is_intruder(target))))
@@ -553,6 +559,7 @@
 				return
 			retainer_contract_id = null
 			retainer_answer("dismissed")
+			retainer_drop_donated_equipment()
 			qdel(src)
 		if("watch_order")
 			if(!retainer_watch_entry && !retainer_save_changes(list("watch" = TRUE)))
@@ -774,9 +781,9 @@
 		return TRUE
 	if(!isturf(I.loc) || !retainer_contains(get_turf(I)) || (get_turf(src) != I.loc && !Adjacent(I)))
 		return FALSE
-	for(var/slot in retainer_issued_equipment)
-		if(retainer_issued_equipment[slot] == I)
-			return ..()
+	for(var/slot in list("r_hand", "l_hand"))
+		if(retainer_issued_equipment[slot] == I || retainer_donated_equipment[slot] == I)
+			return retainer_equip_in_slot(I, slot)
 	return FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/npc_try_jump(force = FALSE)
@@ -1047,7 +1054,9 @@
 		return
 	retainer_outfit_ready = TRUE
 	equipOutfit(new /datum/outfit/job/roguetown/human/species/human/northern/household_guard)
+	retainer_base_strength = STASTR
 	retainer_track_issued_kit()
+	retainer_restore_equipment()
 	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
 
 /datum/outfit/job/roguetown/human/species/human/northern/household_guard/pre_equip(mob/living/carbon/human/H)
@@ -1068,3 +1077,356 @@
 	H.adjust_skillrank(/datum/skill/combat/wrestling, 2, TRUE)
 	H.adjust_skillrank(/datum/skill/misc/swimming, 1, TRUE)
 	H.adjust_skillrank(/datum/skill/misc/climbing, 1, TRUE)
+
+// Equipment is handed over through the normal offer intent. No inventory menu or direct attack needed.
+/mob/living/carbon/human/offer_item(mob/living/offered_to, obj/offered_item)
+	var/mob/living/carbon/human/species/human/northern/household_guard/G = offered_to
+	var/obj/item/I = offered_item
+	if(!istype(G) || G.client || !istype(I) || !(istype(I, /obj/item/clothing) || istype(I, /obj/item/rogueweapon)))
+		return ..()
+	if(COOLDOWN_TIMELEFT(src, offer_cooldown))
+		return ..()
+	if(I.loc != src || !get_held_index_of_item(I) || !Adjacent(G))
+		return FALSE
+	if(offered_item_ref)
+		stop_offering_item()
+	COOLDOWN_START(src, offer_cooldown, 1 SECONDS)
+	return G.retainer_offer_equipment(src, I)
+
+/proc/experimental_retainer_equipment_slots()
+	var/static/list/slots = list(
+		"shirt" = SLOT_SHIRT,
+		"armor" = SLOT_ARMOR,
+		"pants" = SLOT_PANTS,
+		"head" = SLOT_HEAD,
+		"neck" = SLOT_NECK,
+		"gloves" = SLOT_GLOVES,
+		"wrists" = SLOT_WRISTS,
+		"shoes" = SLOT_SHOES,
+		"cloak" = SLOT_CLOAK,
+		"mask" = SLOT_WEAR_MASK,
+		"ring" = SLOT_RING,
+		"r_hand" = -2,
+		"l_hand" = -1
+	)
+	return slots
+
+/proc/experimental_retainer_ring_value(obj/item/I)
+	switch(I.type)
+		if(/obj/item/clothing/ring/statamythortz)
+			return 2
+		if(/obj/item/clothing/ring/statgemerald, /obj/item/clothing/ring/statrontz)
+			return 3
+		if(/obj/item/clothing/ring/statonyx)
+			return 4
+		if(/obj/item/clothing/ring/dragon_ring)
+			return 12
+		if(/obj/item/clothing/ring/statdorpel)
+			return 100 // Omnipotence also grants infinite stamina.
+	return 0
+
+/proc/experimental_retainer_material_value(obj/item/I)
+	switch(I.smeltresult)
+		if(/obj/item/ingot/blacksteel)
+			return 5
+		if(/obj/item/ingot/steel, /obj/item/ingot/steelholy)
+			return 4
+		if(/obj/item/ingot/iron, /obj/item/ingot/silver, /obj/item/ingot/silverblessed)
+			return 3
+		if(/obj/item/ingot/gold, /obj/item/ingot/bronze)
+			return 2
+		if(/obj/item/ash)
+			if(istype(I, /obj/item/rogueweapon/shield))
+				return 1
+	var/obj/item/clothing/C = I
+	if(istype(C) && C.material_category == ARMOR_MAT_LEATHER)
+		return 1
+	return 0
+
+/proc/experimental_retainer_equipment_value(obj/item/I)
+	if(!I || QDELETED(I) || I.obj_broken || I.obj_destroyed)
+		return 0
+	if(istype(I, /obj/item/clothing/ring))
+		return experimental_retainer_ring_value(I)
+	var/material = experimental_retainer_material_value(I)
+	if(!material)
+		return 0
+	var/protection = 0
+	var/obj/item/clothing/C = I
+	if(istype(C))
+		if(C.armor)
+			protection = C.armor.slash + C.armor.stab + C.armor.blunt + C.armor.piercing
+	else if(istype(I, /obj/item/rogueweapon/shield))
+		var/obj/item/rogueweapon/shield/S = I
+		protection = S.coverage + S.wdefense * 2
+	else if(istype(I, /obj/item/rogueweapon))
+		protection = I.force + I.wdefense * 2
+	if(protection <= 0)
+		return 0
+	// Metal first, then workmanship, useful protection/damage and finally condition.
+	var/quality = I.has_item_quality ? I.item_quality : ITEM_QUALITY_STANDARD
+	var/condition = I.max_integrity ? I.obj_integrity / I.max_integrity : 0
+	return material * 1000000 + (quality - ITEM_QUALITY_LOOTED) * 10000 + CLAMP(protection, 0, 999) * 10 + CLAMP(condition, 0, 1)
+
+/proc/experimental_retainer_equipment_matches(obj/item/I, slot)
+	var/list/slots = experimental_retainer_equipment_slots()
+	var/slot_id = slots[slot]
+	if(!slot_id)
+		return FALSE
+	if(slot == "l_hand")
+		return istype(I, /obj/item/rogueweapon/shield)
+	if(slot == "r_hand")
+		return istype(I, /obj/item/rogueweapon) && !istype(I, /obj/item/rogueweapon/shield)
+	return istype(I, /obj/item/clothing) && (I.slot_flags & slotdefine2slotbit(slot_id))
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_equipment_rejection(obj/item/I)
+	if(!I || QDELETED(I) || I.anchored || I.obj_destroyed)
+		return "gear_unfit"
+	var/datum/component/cursed_item/curse = I.GetComponent(/datum/component/cursed_item)
+	if(curse && (!curse.required_trait || !HAS_TRAIT(src, curse.required_trait)))
+		return "gear_heretical"
+	if(I.craft_blocked || (I.item_flags & (ABSTRACT|DROPDEL)) || HAS_TRAIT(I, TRAIT_NODROP) || HAS_TRAIT(I, TRAIT_NO_SELF_UNEQUIP) || I.GetComponent(/datum/component/conjured_item))
+		return "gear_unfit"
+	// Applied enchantments have their own mutable state; don't take them until we can save that state.
+	if(I.GetComponent(/datum/component/magic_item) || I.GetComponent(/datum/component/enchanted_weapon) || I.GetComponent(/datum/component/skill_blessed) || length(I.contents))
+		return "gear_unfit"
+	var/obj/item/clothing/C = I
+	if(istype(C))
+		if(C.armor_class == ARMOR_CLASS_HEAVY && (retainer_tier == 1 || !HAS_TRAIT(src, TRAIT_HEAVYARMOR)))
+			return "gear_training"
+		if(C.armor_class == ARMOR_CLASS_MEDIUM && !HAS_TRAIT(src, TRAIT_MEDIUMARMOR) && !HAS_TRAIT(src, TRAIT_HEAVYARMOR))
+			return "gear_training"
+	else
+		var/obj/item/rogueweapon/W = I
+		if(!istype(W) || W.is_tool || W.twohands_required || W.minstr > retainer_base_strength || !W.associated_skill || get_skill_level(W.associated_skill) < SKILL_LEVEL_APPRENTICE)
+			return "gear_training"
+	return null
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_equipment_at(slot)
+	var/list/slots = experimental_retainer_equipment_slots()
+	var/slot_id = slots[slot]
+	if(slot_id < 0)
+		return get_item_for_held_index(-slot_id)
+	return get_item_by_slot(slot_id)
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_equip_in_slot(obj/item/I, slot)
+	var/list/slots = experimental_retainer_equipment_slots()
+	var/slot_id = slots[slot]
+	if(!slot_id || !experimental_retainer_equipment_matches(I, slot) || retainer_equipment_at(slot))
+		return FALSE
+	if(slot_id < 0)
+		return !!put_in_hand(I, -slot_id)
+	if(!equip_to_slot_if_possible(I, slot_id, FALSE, TRUE, TRUE, TRUE))
+		return FALSE
+	return !QDELETED(I) && retainer_equipment_at(slot) == I
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_offer_equipment(mob/living/carbon/human/H, obj/item/I)
+	if(!retainer_owned_by(H))
+		if(!QDELETED(src) && retainer_ready && stat == CONSCIOUS)
+			retainer_answer("not_owner")
+		return FALSE
+	if(!Adjacent(H) || I.loc != H || !H.get_held_index_of_item(I) || !retainer_contains(get_turf(src)) || !retainer_contains(get_turf(H)) || H.cmode || H.incapacitated() || cmode || mode != NPC_AI_IDLE || retainer_gear_busy || retainer_rest_until || retainer_rest_equipment || IsDeadOrIncap())
+		retainer_answer("assignment_busy")
+		return FALSE
+	var/rejection = retainer_equipment_rejection(I)
+	if(rejection)
+		retainer_answer(rejection)
+		return FALSE
+	var/value = experimental_retainer_equipment_value(I)
+	if(value <= 0)
+		retainer_answer("gear_unfit")
+		return FALSE
+	var/list/slots = experimental_retainer_equipment_slots()
+	retainer_gear_busy = TRUE
+	var/accepted = FALSE
+	var/upgrade = FALSE
+	for(var/slot in slots)
+		if(!experimental_retainer_equipment_matches(I, slot))
+			continue
+		if(!experimental_retainer_valid_equipment(slot, experimental_retainer_serialize_equipment(I)))
+			continue
+		var/obj/item/old = retainer_equipment_at(slot)
+		if(old && value <= experimental_retainer_equipment_value(old))
+			continue
+		upgrade = TRUE
+		if(retainer_swap_equipment(H, I, old, slot))
+			accepted = TRUE
+			break
+		if(QDELETED(I) || I.loc != H)
+			break
+	retainer_gear_busy = FALSE
+	if(!accepted)
+		retainer_answer(upgrade ? "gear_unfit" : "gear_not_better")
+		return FALSE
+	retainer_answer("gear_accepted")
+	if(retainer_contract_id && !SShousing.update_retainer_contract(src, list("kit" = retainer_current_kit(), "equipment" = retainer_current_donated_equipment())))
+		to_chat(H, span_warning("The exchange went through, but the registry could not record the new equipment. It will try again at round end."))
+	return TRUE
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_swap_equipment(mob/living/carbon/human/H, obj/item/I, obj/item/old, slot)
+	var/hand = H.get_held_index_of_item(I)
+	if(!hand || I.loc != H || !Adjacent(H) || QDELETED(I))
+		return FALSE
+	var/turf/T = get_turf(src)
+	if(old)
+		if(HAS_TRAIT(old, TRAIT_NODROP) || HAS_TRAIT(old, TRAIT_NO_SELF_UNEQUIP) || (old.item_flags & DROPDEL) || !transferItemToLoc(old, T))
+			return FALSE
+	if(!H.transferItemToLoc(I, T))
+		if(old)
+			retainer_equip_in_slot(old, slot)
+		return FALSE
+	if(!retainer_equip_in_slot(I, slot))
+		if(!QDELETED(I))
+			if(I.loc == src)
+				transferItemToLoc(I, T, TRUE)
+			if(!H.put_in_hand(I, hand))
+				H.put_in_hands(I)
+		if(old && !QDELETED(old))
+			retainer_equip_in_slot(old, slot)
+		return FALSE
+	retainer_issued_equipment -= slot
+	retainer_donated_equipment[slot] = I
+	visible_message(span_notice("[src] accepts [I] from [H] and equips it."))
+	SEND_SIGNAL(I, COMSIG_OBJ_HANDED_OVER, src, H)
+	if(old && !QDELETED(old))
+		if(H.put_in_hand(old, hand) || H.put_in_hands(old))
+			visible_message(span_notice("[src] returns [old] to [H]."))
+		else
+			visible_message(span_notice("[src] sets [old] down for [H]."))
+	log_game("EXPERIMENTAL HOUSING: [key_name(H)] gave [I.type] to [real_name] at '[retainer_property_id]' ([slot]).")
+	return TRUE
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_drop_donated_equipment()
+	for(var/slot in retainer_donated_equipment)
+		var/obj/item/I = retainer_donated_equipment[slot]
+		if(I && !QDELETED(I) && I.loc == src)
+			dropItemToGround(I)
+	retainer_donated_equipment.Cut()
+
+/proc/experimental_retainer_serialize_equipment(obj/item/I)
+	var/datum/component/silverbless/blessing = I.GetComponent(/datum/component/silverbless)
+	return list(
+		"type" = "[I.type]",
+		"name" = copytext(I.name, 1, 161),
+		"desc" = copytext("[I.desc]", 1, 4001),
+		"original_name" = istext(I.original_name) ? copytext(I.original_name, 1, 161) : null,
+		"renamed" = !!I.renamedByPlayer,
+		"color" = istext(I.color) ? I.color : null,
+		"quality" = I.item_quality,
+		"looted" = !!I.looted,
+		"integrity" = CLAMP(I.obj_integrity, 0, I.max_integrity),
+		"max_integrity" = I.max_integrity,
+		"broken" = !!I.obj_broken,
+		"blade" = CLAMP(I.blade_int, 0, I.max_blade_int),
+		"max_blade" = I.max_blade_int,
+		"dismember_blade" = I.dismember_blade_int,
+		"blade_dulling" = I.blade_dulling,
+		"price" = max(0, I.sellprice),
+		"sealed" = !!I.atc_sealed,
+		"unmintable" = !!I.unmintable,
+		"stockpile" = !!I.from_stockpile,
+		"blessing" = blessing?.is_blessed ? blessing.is_blessed : 0
+	)
+
+/proc/experimental_retainer_valid_equipment(slot, list/data)
+	var/list/slots = experimental_retainer_equipment_slots()
+	if(!(slot in slots) || !islist(data) || !istext(data["type"]))
+		return FALSE
+	var/item_path = text2path(data["type"])
+	if(slot == "l_hand")
+		if(!ispath(item_path, /obj/item/rogueweapon/shield))
+			return FALSE
+	else if(slot == "r_hand")
+		if(!ispath(item_path, /obj/item/rogueweapon) || ispath(item_path, /obj/item/rogueweapon/shield))
+			return FALSE
+	else if(!ispath(item_path, /obj/item/clothing))
+		return FALSE
+	if(!istext(data["name"]) || length(data["name"]) > 160 || !istext(data["desc"]) || length(data["desc"]) > 4000)
+		return FALSE
+	if(!isnull(data["original_name"]) && (!istext(data["original_name"]) || length(data["original_name"]) > 160))
+		return FALSE
+	if(!isnull(data["color"]) && (!istext(data["color"]) || length(data["color"]) > 32))
+		return FALSE
+	if(!(data["quality"] in list(ITEM_QUALITY_LOOTED, ITEM_QUALITY_RUINED, ITEM_QUALITY_AWFUL, ITEM_QUALITY_CRUDE, ITEM_QUALITY_ROUGH, ITEM_QUALITY_STANDARD, ITEM_QUALITY_FINE, ITEM_QUALITY_FLAWLESS, ITEM_QUALITY_MASTERWORK)))
+		return FALSE
+	for(var/key in list("renamed", "looted", "broken", "sealed", "unmintable", "stockpile"))
+		if(!(data[key] in list(TRUE, FALSE)))
+			return FALSE
+	for(var/key in list("integrity", "max_integrity", "blade", "max_blade", "dismember_blade", "price"))
+		if(!isnum(data[key]) || data[key] < 0 || data[key] > 1000000)
+			return FALSE
+	if(data["integrity"] <= 0 || data["max_integrity"] <= 0 || data["integrity"] > data["max_integrity"] || data["blade"] > data["max_blade"])
+		return FALSE
+	if(!isnull(data["blade_dulling"]) && !isnum(data["blade_dulling"]))
+		return FALSE
+	return (data["blessing"] in list(0, BLESSING_PSYDONIAN, BLESSING_TENNITE))
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_current_donated_equipment()
+	var/list/saved = list()
+	for(var/slot in retainer_donated_equipment)
+		var/obj/item/I = retainer_donated_equipment[slot]
+		if(!I || QDELETED(I) || I.obj_destroyed)
+			continue
+		var/on_guard = retainer_equipment_at(slot) == I && I.loc == src
+		var/by_bed = retainer_rest_equipment && (I in retainer_rest_equipment) && I.loc == retainer_rest_turf && retainer_contains(retainer_rest_turf) && !I.experimental_can_persist_in_property()
+		if(!on_guard && !by_bed)
+			continue
+		// Save the physical item, not transient enchantments or items placed in its pockets later.
+		if(I.craft_blocked || (I.item_flags & (ABSTRACT|DROPDEL)) || I.GetComponent(/datum/component/conjured_item))
+			continue
+		var/list/data = experimental_retainer_serialize_equipment(I)
+		if(experimental_retainer_valid_equipment(slot, data))
+			saved[slot] = data
+		else
+			log_world("EXPERIMENTAL HOUSING: Could not serialize '[I.type]' worn by '[real_name]'.")
+	return saved
+
+/mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_restore_equipment()
+	if(!islist(retainer_saved_equipment))
+		return
+	for(var/slot in retainer_saved_equipment)
+		var/list/data = retainer_saved_equipment[slot]
+		if(!experimental_retainer_valid_equipment(slot, data) || retainer_equipment_at(slot))
+			continue
+		var/item_path = text2path(data["type"])
+		var/obj/item/I = new item_path(get_turf(src))
+		if(QDELETED(I) || retainer_equipment_rejection(I) || !experimental_retainer_equipment_matches(I, slot))
+			if(!QDELETED(I))
+				qdel(I)
+			log_world("EXPERIMENTAL HOUSING: Could not restore equipment '[data["type"]]' for '[real_name]'.")
+			continue
+		var/datum/component/silverbless/blessing = I.GetComponent(/datum/component/silverbless)
+		if(data["blessing"] && blessing && !blessing.is_blessed)
+			blessing.apply_bless(data["blessing"])
+		var/restored_blessing = blessing?.is_blessed ? blessing.is_blessed : 0
+		if(restored_blessing != data["blessing"])
+			qdel(I)
+			log_world("EXPERIMENTAL HOUSING: Could not restore blessing on '[data["type"]]' for '[real_name]'.")
+			continue
+		I.name = data["name"]
+		I.desc = data["desc"]
+		I.original_name = data["original_name"]
+		I.renamedByPlayer = data["renamed"]
+		I.color = data["color"]
+		I.item_quality = data["quality"]
+		I.looted = data["looted"]
+		// The freshly initialized type and its known blessing set the ceiling for durable bonuses.
+		I.max_integrity = min(I.max_integrity, data["max_integrity"])
+		I.obj_integrity = min(I.max_integrity, data["integrity"])
+		I.max_blade_int = min(I.max_blade_int, data["max_blade"])
+		I.blade_int = min(I.max_blade_int, data["blade"])
+		I.dismember_blade_int = min(I.dismember_blade_int, data["dismember_blade"])
+		I.blade_dulling = data["blade_dulling"]
+		I.sellprice = data["price"]
+		I.atc_sealed = data["sealed"]
+		I.unmintable = data["unmintable"]
+		I.from_stockpile = data["stockpile"]
+		if((data["broken"] || (I.integrity_failure && I.obj_integrity <= I.max_integrity * I.integrity_failure)) && !I.obj_broken)
+			I.obj_break("blunt")
+		if(!QDELETED(I) && retainer_equip_in_slot(I, slot))
+			retainer_donated_equipment[slot] = I
+		else
+			if(!QDELETED(I))
+				qdel(I)
+			log_world("EXPERIMENTAL HOUSING: Could not equip saved '[data["type"]]' for '[real_name]'.")
+	retainer_saved_equipment = null

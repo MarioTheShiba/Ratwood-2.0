@@ -105,6 +105,13 @@
 	for(var/slot in kit)
 		if(!(slot in experimental_retainer_kit()))
 			return FALSE
+	var/list/equipment = contract["equipment"]
+	if(!isnull(equipment))
+		if(!islist(equipment))
+			return FALSE
+		for(var/slot in equipment)
+			if((slot in kit) || !experimental_retainer_valid_equipment(slot, equipment[slot]))
+				return FALSE
 	var/list/appearance = contract["appearance"]
 	if(!isnull(appearance))
 		if(!islist(appearance))
@@ -220,6 +227,7 @@
 		"watch" = TRUE,
 		"guests" = list(),
 		"kit" = kit,
+		"equipment" = list(),
 		"appearance" = null
 	)
 	property.retainer_contracts[document_id] = contract
@@ -263,6 +271,8 @@
 	G.retainer_guests = guests.Copy()
 	var/list/kit = contract["kit"]
 	G.retainer_kit = kit.Copy()
+	var/list/equipment = contract["equipment"]
+	G.retainer_saved_equipment = islist(equipment) ? equipment.Copy() : null
 	var/list/appearance = contract["appearance"]
 	G.retainer_appearance = islist(appearance) ? appearance.Copy() : null
 	live_retainers[contract_id] = G
@@ -305,7 +315,7 @@
 		return FALSE
 	var/list/updated = old.Copy()
 	for(var/key in changes)
-		if(!(key in list("post", "bed", "provisions", "watch", "guests", "kit", "appearance")))
+		if(!(key in list("post", "bed", "provisions", "watch", "guests", "kit", "equipment", "appearance")))
 			return FALSE
 		updated[key] = changes[key]
 	if(!valid_retainer_contract(property, contract_id, updated))
@@ -322,6 +332,7 @@
 	if(!G || QDELETED(G))
 		return
 	G.retainer_contract_id = null
+	G.retainer_drop_donated_equipment()
 	qdel(G)
 
 /datum/controller/subsystem/housing/proc/end_retainer_contract(property_id, contract_id, reason, remove_mob = TRUE)
@@ -360,4 +371,5 @@
 		if(is_property_turf(property.property_id, experimental_retainer_turf(G.retainer_post_coords)))
 			contract["post"] = G.retainer_post_coords.Copy()
 		contract["kit"] = G.retainer_current_kit()
+		contract["equipment"] = G.retainer_current_donated_equipment()
 		contract["appearance"] = G.retainer_current_appearance()
