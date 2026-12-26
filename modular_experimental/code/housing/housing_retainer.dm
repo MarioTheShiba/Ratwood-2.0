@@ -792,7 +792,7 @@
 		if(!retainer_contains(destination))
 			return FALSE
 		if(isturf(NewLoc) && get_dist(src, destination) == 1 && (mobility_flags & MOBILITY_MOVE) && !IsDeadOrIncap() && !is_move_blocked_by_grab())
-			for(var/obj/structure/mineral_door/wood/experimental_property/D in destination)
+			for(var/obj/structure/mineral_door/D in destination)
 				if(D.density)
 					D.retainer_open_for(src)
 	return ..()

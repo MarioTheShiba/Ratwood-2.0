@@ -35,7 +35,7 @@ SUBSYSTEM_DEF(housing)
 				complete_property_mortgage(property)
 	load_persistent_properties()
 
-	for(var/obj/structure/mineral_door/wood/experimental_property/door as anything in pending_property_doors)
+	for(var/obj/structure/mineral_door/door as anything in pending_property_doors)
 		if(!door.bind_property_lock())
 			log_mapping("Experimental property door '[door.property_id]' at [AREACOORD(door)] could not bind its lock.")
 

@@ -2,37 +2,103 @@
 	keylock = TRUE
 	locked = TRUE
 
+/obj/structure/mineral_door
 	var/property_id = null
-	var/retainer_door_pending = FALSE
-	var/retainer_door_relock = FALSE
-	var/retainer_door_lockhash
+	var/tmp/retainer_door_pending = FALSE
+	var/tmp/retainer_door_relock = FALSE
+	var/tmp/retainer_door_lockhash
 
+// These are the lockable doors from the existing construction menu.
+/obj/structure/mineral_door/proc/can_register_property_door()
+	return type in list(
+		/obj/structure/mineral_door/wood,
+		/obj/structure/mineral_door/wood/fancywood,
+		/obj/structure/mineral_door/wood/window,
+		/obj/structure/mineral_door/wood/deadbolt,
+		/obj/structure/mineral_door/wood/donjon,
+		/obj/structure/mineral_door/wood/donjon/stone,
+		/obj/structure/mineral_door/bars
+	)
 
-/obj/structure/mineral_door/wood/experimental_property/Initialize(mapload)
-	keylock = FALSE
-	lockid = null
-	lockhash = 0
+/obj/structure/mineral_door/proc/try_register_property_door(obj/item/roguekey/experimental_property/K, mob/living/user)
+	if(property_id || !SShousing?.initialized || !istype(K) || !can_register_property_door())
+		return FALSE
+	var/estate_id = SShousing.get_property_id_at_turf(get_turf(src))
+	if(!estate_id)
+		return FALSE
+	if(!istype(user) || !user.client || user.incapacitated() || !Adjacent(user) || K.loc != user || !user.get_held_index_of_item(K))
+		return TRUE
+	var/datum/experimental_property_record/record = SShousing.get_property_record(estate_id)
+	if(!record?.holder_id || record.tenure_type == EXP_PROPERTY_TENURE_VACANT || !SShousing.is_property_holder(estate_id, user.client.ckey) || !SShousing.property_entry_paid(record))
+		to_chat(user, span_warning("Only the lawful householder may fit an estate lock."))
+		return TRUE
+	var/estate_hash = SShousing.get_property_lockhash(estate_id)
+	if(!estate_hash || K.lockid != record.lock_id || K.lockhash != estate_hash)
+		to_chat(user, span_warning("This key does not belong to this estate."))
+		return TRUE
+	if(keylock || lockid || lockhash || locked || grant_resident_key)
+		to_chat(user, span_warning("This door already has a lock. Fit an estate lock to an unlocked, unkeyed door."))
+		return TRUE
+	if(!anchored || door_opened || isSwitchingStates || brokenstate || obj_broken || obj_destroyed || lockbroken)
+		to_chat(user, span_warning("The door must be sound, fastened and closed."))
+		return TRUE
+	property_id = estate_id
+	if(!bind_property_lock())
+		property_id = null
+		to_chat(user, span_warning("The estate lock could not be fitted."))
+		return TRUE
+	lock_toggle(user)
+	SShousing.persistent_properties[estate_id] = TRUE
+	to_chat(user, span_notice("I fit the door with an estate lock."))
+	add_forensic_action(user, "fitted an estate lock")
+	log_game("EXPERIMENTAL HOUSING: [key_name(user)] registered [src.type] at [AREACOORD(src)] to '[estate_id]'.")
+	return TRUE
 
-	. = ..()
-
+/obj/structure/mineral_door/proc/initialize_property_door()
+	// Restore physical state separately from the lock. The lock hash is round-local.
+	if(brokenstate)
+		density = FALSE
+		set_opacity(FALSE)
+		icon_state = "[base_state]br"
+	else
+		density = !door_opened
+		set_opacity(anchored && !windowed && !door_opened)
+		layer = door_opened ? OPEN_DOOR_LAYER : initial(layer)
+		update_icon()
+	air_update_turf(TRUE)
 	if(bind_property_lock())
-		return .
-
-	if(!SShousing.initialized && istext(property_id) && length(property_id))
-		SShousing.pending_property_doors += src
+		return
+	if(SShousing && !SShousing.initialized)
+		SShousing.pending_property_doors |= src
 	else
 		log_mapping("Experimental property door '[property_id]' at [AREACOORD(src)] could not bind its lock.")
 
-
-/obj/structure/mineral_door/wood/experimental_property/Destroy()
+/obj/structure/mineral_door/proc/clear_property_door()
 	if(SShousing)
+		SShousing.pending_property_doors -= src
+		SShousing.registered_property_doors -= src
+	property_id = null
+	keylock = FALSE
+	locked = FALSE
+	lockid = null
+	lockhash = 0
+	retainer_door_pending = FALSE
+	retainer_door_relock = FALSE
+	retainer_door_lockhash = null
+
+/obj/structure/mineral_door/Destroy(force = FALSE)
+	if(property_id && SShousing)
 		SShousing.pending_property_doors -= src
 		SShousing.registered_property_doors -= src
 
 	return ..()
 
 
-/obj/structure/mineral_door/wood/experimental_property/proc/bind_property_lock()
+/obj/structure/mineral_door/proc/bind_property_lock()
+	if(!SShousing || !property_id)
+		return FALSE
+	if(!istype(src, /obj/structure/mineral_door/wood/experimental_property) && !SShousing.is_property_turf(property_id, get_turf(src)))
+		return FALSE
 	var/property_lockhash = SShousing.get_property_lockhash(property_id)
 
 	if(!property_lockhash)
@@ -44,19 +110,32 @@
 	lockhash = property_lockhash
 	keylock = TRUE
 	if(record.tenure_type == EXP_PROPERTY_TENURE_VACANT && !brokenstate && !lockbroken)
-		locked = TRUE
+		if(door_opened && !isSwitchingStates)
+			var/occupied = FALSE
+			for(var/mob/living/L in get_turf(src))
+				occupied = TRUE
+				break
+			if(!occupied)
+				force_closed()
+		locked = !door_opened
 	SShousing.registered_property_doors |= src
 
 	return TRUE
 
 
-/obj/structure/mineral_door/wood/experimental_property/experimental_get_save_vars()
+/obj/structure/mineral_door/experimental_get_save_vars()
 	. = ..()
-	. -= list("icon_state", "density", "opacity")
-	. |= "property_id"
+	// An ordinary crafted door must stay unkeyed even if the estate is saved before registration.
+	. |= "keylock"
+	if(!property_id)
+		return
+	. -= list("icon_state", "density", "opacity", "keylock")
+	. |= list("property_id", "base_state", "locked", "door_opened", "brokenstate", "lockbroken", "obj_broken", "obj_integrity", "max_integrity", "repair_state", "kickthresh", "desc", "doorname")
+	if(istype(src, /obj/structure/mineral_door/wood/donjon))
+		. |= "window_closed"
 
 /datum/controller/subsystem/housing/proc/refresh_property_locks(property_id)
-	for(var/obj/structure/mineral_door/wood/experimental_property/door as anything in registered_property_doors.Copy())
+	for(var/obj/structure/mineral_door/door as anything in registered_property_doors.Copy())
 		if(QDELETED(door) || door.property_id != property_id)
 			continue
 		if(!door.bind_property_lock())
@@ -74,8 +153,8 @@
 			if(!occupied)
 				door.force_closed()
 
-/obj/structure/mineral_door/wood/experimental_property/proc/retainer_has_access(mob/living/carbon/human/species/human/northern/household_guard/G)
-	if(!istype(G) || QDELETED(G) || G.client || !G.retainer_ready || !G.retainer_holder || G.retainer_property_id != property_id)
+/obj/structure/mineral_door/proc/retainer_has_access(mob/living/carbon/human/species/human/northern/household_guard/G)
+	if(!property_id || !istype(G) || QDELETED(G) || G.client || !G.retainer_ready || !G.retainer_holder || G.retainer_property_id != property_id)
 		return FALSE
 	if(G.handcuffed || G.has_status_effect(/datum/status_effect/debuff/zizo_knock) || !anchored || brokenstate || (locked && (!keylock || lockbroken)))
 		return FALSE
@@ -84,17 +163,7 @@
 	var/datum/experimental_property_record/record = SShousing.get_property_record(property_id)
 	return record?.holder_id == G.retainer_holder && lockhash && lockhash == SShousing.get_property_lockhash(property_id)
 
-/obj/structure/mineral_door/wood/experimental_property/CanAStarPass(ID, to_dir, datum/caller)
-	if(retainer_has_access(caller))
-		return TRUE
-	return ..()
-
-/obj/structure/mineral_door/wood/experimental_property/Bumped(atom/movable/AM)
-	if(retainer_open_for(AM))
-		return
-	return ..()
-
-/obj/structure/mineral_door/wood/experimental_property/proc/retainer_open_for(mob/living/carbon/human/species/human/northern/household_guard/G)
+/obj/structure/mineral_door/proc/retainer_open_for(mob/living/carbon/human/species/human/northern/household_guard/G)
 	if(!retainer_has_access(G) || G.IsDeadOrIncap() || !(G.mobility_flags & MOBILITY_MOVE) || !Adjacent(G))
 		return FALSE
 	if(door_opened || isSwitchingStates || !density)
@@ -114,7 +183,7 @@
 		addtimer(CALLBACK(src, PROC_REF(retainer_shut_after_passage)), 2 SECONDS)
 	return TRUE
 
-/obj/structure/mineral_door/wood/experimental_property/proc/retainer_shut_after_passage()
+/obj/structure/mineral_door/proc/retainer_shut_after_passage()
 	if(!retainer_door_pending)
 		return
 	if(!anchored || brokenstate)
