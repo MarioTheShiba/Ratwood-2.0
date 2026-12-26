@@ -94,6 +94,8 @@
 	find_targets_above = FALSE
 	maxStepsTick = 3
 	var/retainer_tier = 1
+	var/retainer_profile = "watchman"
+	var/retainer_job_title = "Household Watchman"
 	var/retainer_property_id
 	var/retainer_contract_id
 	var/list/retainer_provision_coords
@@ -160,8 +162,10 @@
 	addtimer(CALLBACK(src, PROC_REF(after_creation)), 1 SECONDS)
 
 /mob/living/carbon/human/species/human/northern/household_guard/after_creation()
+	if(retainer_outfit_ready)
+		return
 	..()
-	job = "Household Watchman"
+	job = retainer_job_title
 	if(islist(retainer_appearance))
 		for(var/field in experimental_retainer_appearance_fields())
 			if(istext(retainer_appearance[field]))
@@ -177,8 +181,16 @@
 		ADD_TRAIT(src, TRAIT_HEAVYARMOR, TRAIT_GENERIC)
 	retainer_ready = TRUE
 	retainer_sync_holder()
-	if(!QDELETED(src))
-		queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
+	if(QDELETED(src))
+		return
+	retainer_outfit_ready = TRUE
+	equipOutfit(new /datum/outfit/job/roguetown/human/species/human/northern/household_guard)
+	retainer_base_strength = STASTR
+	retainer_track_issued_kit()
+	retainer_restore_equipment()
+	if(mode == NPC_AI_IDLE && !retainer_warned && world.time >= retainer_alert_until)
+		retainer_holster_weapons()
+	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_sync_holder()
 	if(!SShousing)
@@ -727,7 +739,7 @@
 		retainer_watch_entry = FALSE
 
 /mob/living/carbon/human/species/human/northern/household_guard/proc/retainer_track_issued_kit()
-	var/list/kit = experimental_retainer_kit()
+	var/list/kit = experimental_retainer_kit(retainer_profile)
 	var/list/equipment = get_equipped_items(TRUE) + held_items
 	var/list/slots = islist(retainer_kit) ? retainer_kit : kit
 	for(var/slot in slots)
@@ -1080,37 +1092,32 @@
 /mob/living/carbon/human/species/human/northern/household_guard/tier_one
 	retainer_tier = 1
 
-/mob/living/carbon/human/species/human/northern/household_guard/tier_one/after_creation()
-	if(retainer_outfit_ready)
-		return
-	..()
-	if(QDELETED(src))
-		return
-	retainer_outfit_ready = TRUE
-	equipOutfit(new /datum/outfit/job/roguetown/human/species/human/northern/household_guard)
-	retainer_base_strength = STASTR
-	retainer_track_issued_kit()
-	retainer_restore_equipment()
-	if(mode == NPC_AI_IDLE && !retainer_warned && world.time >= retainer_alert_until)
-		retainer_holster_weapons()
-	queue_icon_update(PENDING_UPDATE_BODY_REDRAW)
+/mob/living/carbon/human/species/human/northern/household_guard/tier_two
+	retainer_tier = 2
+
+/mob/living/carbon/human/species/human/northern/household_guard/tier_two/veteran
+	retainer_profile = "veteran"
+	retainer_job_title = "Household Veteran"
+	retainer_dialogue_file = "strings/rt/retainers/veteran.json"
+	dodgetime = 2 SECONDS
 
 /datum/outfit/job/roguetown/human/species/human/northern/household_guard/pre_equip(mob/living/carbon/human/H)
-	var/list/kit = experimental_retainer_kit()
 	var/mob/living/carbon/human/species/human/northern/household_guard/G = H
+	var/list/kit = experimental_retainer_kit(istype(G) ? G.retainer_profile : "watchman")
 	var/list/slots = istype(G) && islist(G.retainer_kit) ? G.retainer_kit : kit
 	for(var/slot in kit)
 		vars[slot] = (slot in slots) ? kit[slot] : null
-	H.STASTR = 11
-	H.STASPD = 10
-	H.STACON = 11
-	H.STAWIL = 11
-	H.STAPER = 10
+	var/veteran = istype(G) && G.retainer_profile == "veteran"
+	H.STASTR = veteran ? 13 : 11
+	H.STASPD = veteran ? 11 : 10
+	H.STACON = veteran ? 13 : 11
+	H.STAWIL = veteran ? 12 : 11
+	H.STAPER = veteran ? 11 : 10
 	H.STAINT = 10
-	H.adjust_skillrank(/datum/skill/combat/swords, 3, TRUE)
-	H.adjust_skillrank(/datum/skill/combat/shields, 3, TRUE)
-	H.adjust_skillrank(/datum/skill/combat/unarmed, 2, TRUE)
-	H.adjust_skillrank(/datum/skill/combat/wrestling, 2, TRUE)
+	H.adjust_skillrank(/datum/skill/combat/swords, veteran ? 4 : 3, TRUE)
+	H.adjust_skillrank(/datum/skill/combat/shields, veteran ? 4 : 3, TRUE)
+	H.adjust_skillrank(/datum/skill/combat/unarmed, veteran ? 3 : 2, TRUE)
+	H.adjust_skillrank(/datum/skill/combat/wrestling, veteran ? 3 : 2, TRUE)
 	H.adjust_skillrank(/datum/skill/misc/swimming, 1, TRUE)
 	H.adjust_skillrank(/datum/skill/misc/climbing, 1, TRUE)
 

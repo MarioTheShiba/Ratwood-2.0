@@ -311,9 +311,11 @@
 			value = "[fee]"
 		else if(form_id == "retainer" && field == "offer")
 			var/list/offers = SShousing.get_retainer_offers()
+			var/datum/experimental_property_record/property = SShousing.get_property_record(form_values["property_id"])
 			var/list/options = list()
 			for(var/offer_id in offers)
-				options += offer_id
+				if(!property || SShousing.retainer_offer_eligible(property, offers[offer_id]))
+					options += offer_id
 			if(!length(options))
 				to_chat(user, span_notice("There are no retainers seeking employment."))
 				return
@@ -621,7 +623,7 @@
 				housing_documents[document_id] = saved
 			to_chat(user, span_warning("Employment could not be activated. No offer was taken."))
 			return null
-		to_chat(user, span_notice("Employment agreement filed. The watchman has been assigned to the holding."))
+		to_chat(user, span_notice("Employment agreement filed. The retainer has been assigned to the holding."))
 	else if(document.form_id == "eviction")
 		to_chat(user, span_notice("Eviction notice filed. The tenant has three completed payment rounds to cure the notice."))
 

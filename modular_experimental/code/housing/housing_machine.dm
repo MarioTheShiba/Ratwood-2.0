@@ -59,7 +59,8 @@
 			var/list/offers = SShousing.get_retainer_offers()
 			var/list/rows = list("AVAILABLE HOUSEHOLD RETAINERS:")
 			for(var/offer_id in offers)
-				rows += "[offer_id] - TIER I WATCHMAN"
+				var/list/offer = offers[offer_id]
+				rows += "[offer_id][offer["higher_tier"] ? " - WILL SERVE ONE TIER BELOW" : ""]"
 			if(!length(offers))
 				rows += "NO RETAINERS SEEKING EMPLOYMENT."
 			rows += "THE LANDWARDEN MAY PRINT RETAINER EMPLOYMENT AGREEMENTS. AGREE AND COLLECT THE HIRING FEE BEFORE SIGNING."
@@ -76,7 +77,7 @@
 				var/list/terms = islist(agreement) ? agreement["fields"] : null
 				var/wage = islist(terms) ? terms["wage"] : "UNKNOWN"
 				var/mob/living/carbon/human/species/human/northern/household_guard/G = SShousing.live_retainers[contract_id]
-				rows += "[contract_id] - [contract["name"]] ([G && !QDELETED(G) ? "ON DUTY" : "AWAITING DEPLOYMENT"])\n  WAGE AGREED: [wage]m / THREE WEEKS (MANUAL)"
+				rows += "[contract_id] - [contract["name"]] - [experimental_retainer_profile_label(contract["profile"])] ([G && !QDELETED(G) ? "ON DUTY" : "AWAITING DEPLOYMENT"])\n  WAGE AGREED: [wage]m / THREE WEEKS (MANUAL)"
 			popup.add_history(rows.Join("\n"))
 		if("DISMISS")
 			var/datum/experimental_property_record/property = SShousing.get_property_record(arguments[1])

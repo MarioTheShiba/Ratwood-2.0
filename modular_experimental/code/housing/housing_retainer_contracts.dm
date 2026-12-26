@@ -21,7 +21,19 @@
 		SShousing.retainer_spawn_posts += list(list(T.x, T.y, T.z))
 	return INITIALIZE_HINT_QDEL
 
-/proc/experimental_retainer_kit()
+/proc/experimental_retainer_profiles()
+	var/static/list/profiles = list(
+		"watchman" = list("tier" = 1, "label" = "Tier I Watchman", "mob_type" = /mob/living/carbon/human/species/human/northern/household_guard/tier_one),
+		"veteran" = list("tier" = 2, "label" = "Tier II Veteran", "mob_type" = /mob/living/carbon/human/species/human/northern/household_guard/tier_two/veteran)
+	)
+	return profiles
+
+/proc/experimental_retainer_profile_label(profile_id)
+	var/list/profiles = experimental_retainer_profiles()
+	var/list/profile = profiles[profile_id]
+	return profile ? profile["label"] : "Unknown retainer"
+
+/proc/experimental_retainer_kit(profile_id = "watchman")
 	var/static/list/kit = list(
 		"shirt" = /obj/item/clothing/suit/roguetown/armor/gambeson/light,
 		"pants" = /obj/item/clothing/under/roguetown/trou/leather,
@@ -33,6 +45,14 @@
 		"r_hand" = /obj/item/rogueweapon/sword/short/iron,
 		"l_hand" = /obj/item/rogueweapon/shield/wood
 	)
+	if(profile_id == "veteran")
+		var/static/list/veteran_kit
+		if(!veteran_kit)
+			veteran_kit = kit.Copy()
+			veteran_kit["shirt"] = /obj/item/clothing/suit/roguetown/armor/chainmail/hauberk/iron
+			veteran_kit["r_hand"] = /obj/item/rogueweapon/sword/short
+			veteran_kit["l_hand"] = /obj/item/rogueweapon/shield/iron
+		return veteran_kit
 	return kit
 
 /proc/experimental_retainer_appearance_fields()
@@ -64,15 +84,39 @@
 			return 4
 	return 0
 
+/datum/experimental_property_record/proc/retainer_recruitment_tier()
+	switch(property_type)
+		if(EXP_PROPERTY_TYPE_APARTMENT)
+			return 1
+		if(EXP_PROPERTY_TYPE_HOME)
+			return 2
+		if(EXP_PROPERTY_TYPE_MANSION)
+			return 3
+	return 0
+
+/datum/controller/subsystem/housing/proc/retainer_offer_eligible(datum/experimental_property_record/property, list/offer)
+	if(!property || !islist(offer))
+		return FALSE
+	var/list/profiles = experimental_retainer_profiles()
+	var/list/profile = profiles[offer["profile"]]
+	if(!islist(profile))
+		return FALSE
+	var/tier = property.retainer_recruitment_tier()
+	return profile["tier"] <= tier || (offer["higher_tier"] && profile["tier"] == tier + 1)
+
 /datum/controller/subsystem/housing/proc/get_retainer_offers()
 	if(isnull(retainer_offers))
 		retainer_offers = list()
 		var/list/names = list("Gonzalo Marr", "Willy Raub", "Aldwin Stag", "Oswin Holt", "Hermann Rook", "Garrick Moss", "Konrad Voss", "Rufus Ward", "Marius Galt", "Silas Dorn", "Baldric Wren", "Wilhelm Beck", "Elias Crow", "Anton Bauer", "Lothar Falk", "Edric Vahl", "Bruno Stein", "Tobias Fenn", "Roderick Sable", "Hugo Brand", "Alaric Wulf", "Jost Weller", "Roland Fen", "Bernard Ash")
 		var/stamp = time2text(world.realtime, "YYYYMMDDhhmmss")
+		// Once per round, one veteran may be willing to serve a smaller household.
+		var/exceptional = prob(25) ? rand(15, 18) : 0
 		for(var/i in 1 to 18)
 			var/candidate = pick_n_take(names)
-			var/offer_id = "W[stamp]-[i] - [candidate]"
-			retainer_offers[offer_id] = list("name" = candidate, "profile" = "watchman")
+			var/profile_id = i <= 14 ? "watchman" : "veteran"
+			var/prefix = profile_id == "watchman" ? "W" : "V"
+			var/offer_id = "[prefix][stamp]-[i] - [candidate] ([experimental_retainer_profile_label(profile_id)])"
+			retainer_offers[offer_id] = list("name" = candidate, "profile" = profile_id, "higher_tier" = i == exceptional)
 	return retainer_offers
 
 /datum/controller/subsystem/housing/proc/valid_retainer_amount(value)
@@ -84,7 +128,8 @@
 /datum/controller/subsystem/housing/proc/valid_retainer_contract(datum/experimental_property_record/property, contract_id, list/contract)
 	if(!property?.holder_id || !istext(contract_id) || !length(contract_id) || !islist(contract))
 		return FALSE
-	if(contract["holder_id"] != property.holder_id || contract["profile"] != "watchman")
+	var/list/profiles = experimental_retainer_profiles()
+	if(contract["holder_id"] != property.holder_id || !istext(contract["profile"]) || !islist(profiles[contract["profile"]]))
 		return FALSE
 	if(!istext(contract["name"]) || !length(contract["name"]) || length(contract["name"]) > 80 || !experimental_retainer_valid_coords(contract["post"]))
 		return FALSE
@@ -103,7 +148,7 @@
 	if(!islist(kit))
 		return FALSE
 	for(var/slot in kit)
-		if(!(slot in experimental_retainer_kit()))
+		if(!(slot in experimental_retainer_kit(contract["profile"])))
 			return FALSE
 	var/list/equipment = contract["equipment"]
 	if(!isnull(equipment))
@@ -178,8 +223,10 @@
 		return "The employer is not the current registered householder."
 	var/list/offers = get_retainer_offers()
 	var/list/offer = offers[values["offer"]]
-	if(!islist(offer) || offer["profile"] != "watchman")
+	if(!islist(offer))
 		return "That recruitment offer is no longer available."
+	if(!retainer_offer_eligible(property, offer))
+		return "That retainer will not serve a household of this tier."
 	if(!valid_retainer_amount(values["fee"]) || !valid_retainer_amount(values["wage"]))
 		return "The hiring fee or wage is invalid."
 	for(var/contract_id in property.retainer_contracts)
@@ -215,7 +262,7 @@
 	if(!T)
 		return FALSE
 	var/list/kit = list()
-	for(var/slot in experimental_retainer_kit())
+	for(var/slot in experimental_retainer_kit(offer["profile"]))
 		kit += slot
 	var/list/contract = list(
 		"holder_id" = property.holder_id,
@@ -252,7 +299,10 @@
 	if(!T)
 		log_world("EXPERIMENTAL HOUSING: No clear floor for retainer '[contract_id]' at '[property.property_id]'.")
 		return FALSE
-	var/mob/living/carbon/human/species/human/northern/household_guard/tier_one/G = new(T)
+	var/list/profiles = experimental_retainer_profiles()
+	var/list/profile = profiles[contract["profile"]]
+	var/guard_type = profile["mob_type"]
+	var/mob/living/carbon/human/species/human/northern/household_guard/G = new guard_type(T)
 	G.retainer_contract_id = contract_id
 	G.retainer_property_id = property.property_id
 	G.retainer_holder = property.holder_id
