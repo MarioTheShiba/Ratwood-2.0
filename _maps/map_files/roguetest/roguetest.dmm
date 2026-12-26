@@ -197,6 +197,21 @@
 /obj/item/canvas,
 /turf/open/floor/rogue/tile/harem,
 /area/rogue/indoors)
+"gs" = (
+/obj/effect/landmark/property_region{
+	property_id = "guardtest"
+	},
+/obj/effect/landmark/retainer_provisions,
+/obj/structure/table/finer,
+/obj/item/reagent_containers/food/snacks/rogue/chocolatebookbread{
+	pixel_x = -3;
+	pixel_y = 6
+	},
+/obj/item/reagent_containers/glass/bottle/waterskin{
+	pixel_x = 5
+	},
+/turf/open/floor/rogue/dirt/road,
+/area/rogue/outdoors)
 "gL" = (
 /obj/structure/roguemachine/potionseller/mobile,
 /turf/open/floor/rogue/tile/harem,
@@ -474,6 +489,13 @@
 /obj/item/seeds/wheat/oat,
 /turf/open/floor/rogue/grass,
 /area/rogue/outdoors)
+"oZ" = (
+/obj/effect/landmark/property_region{
+	property_id = "guardtest"
+	},
+/mob/living/carbon/human/species/human/northern/household_guard/tier_one,
+/turf/open/floor/rogue/dirt/road,
+/area/rogue/outdoors)
 "pa" = (
 /obj/machinery/loom,
 /obj/item/needle,
@@ -644,7 +666,9 @@
 /turf/open/floor/rogue/ruinedwood/herringbone,
 /area/rogue/indoors)
 "sG" = (
-/obj/structure/dungeon_entry/center,
+/obj/effect/landmark/property_region{
+	property_id = "guardtest"
+	},
 /turf/open/floor/rogue/dirt/road,
 /area/rogue/outdoors)
 "sJ" = (
@@ -966,6 +990,17 @@
 	},
 /turf/open/floor/rogue/hay,
 /area/rogue/indoors)
+"Av" = (
+/obj/effect/landmark/property_region{
+	property_id = "guardtest"
+	},
+/obj/effect/landmark/property_definition{
+	property_id = "guardtest";
+	property_type = "home";
+	rent_amount = 100
+	},
+/turf/open/floor/rogue/dirt/road,
+/area/rogue/outdoors)
 "AM" = (
 /obj/structure/table/wood{
 	dir = 1;
@@ -1793,7 +1828,10 @@
 /turf/open/floor/rogue/dirt/road,
 /area/rogue/indoors)
 "XN" = (
-/obj/structure/dungeon_entry/hamlet,
+/obj/effect/landmark/property_region{
+	property_id = "guardtest"
+	},
+/obj/structure/bed/rogue,
 /turf/open/floor/rogue/dirt/road,
 /area/rogue/outdoors)
 "XU" = (
@@ -3303,7 +3341,7 @@ rT
 rT
 rT
 rT
-XN
+rT
 rT
 rT
 rT
@@ -3353,10 +3391,10 @@ NT
 rT
 rT
 rT
-rT
-rT
-rT
-rT
+Av
+sG
+sG
+sG
 rT
 rT
 rT
@@ -3405,10 +3443,10 @@ yK
 rT
 rT
 rT
-rT
-rT
-rT
-rT
+sG
+gs
+XN
+sG
 rT
 rT
 rT
@@ -3457,10 +3495,10 @@ yK
 rT
 rT
 rT
-rT
-rT
-rT
-rT
+sG
+sG
+sG
+sG
 rT
 rT
 rT
@@ -3509,10 +3547,10 @@ NT
 rT
 rT
 rT
-rT
-rT
 sG
-rT
+sG
+sG
+sG
 rT
 rT
 rT
@@ -3561,10 +3599,10 @@ AX
 rT
 rT
 rT
-rT
-rT
-rT
-rT
+sG
+oZ
+sG
+sG
 rT
 rT
 rT
