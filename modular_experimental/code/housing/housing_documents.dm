@@ -81,7 +81,7 @@
 	return forms
 
 /proc/experimental_housing_document_official(mob/user)
-	return ishuman(user) && user.client && istype(user.mind?.assigned_role, /datum/job/roguetown/landwarden)
+	return ishuman(user) && user.client && (user.mind?.assigned_role == "Landwarden" || istype(user.mind?.assigned_role, /datum/job/roguetown/landwarden))
 
 // A form carries its own data. Never derive ownership or signatures from the paper's HTML.
 /obj/item/paper/housing_document
